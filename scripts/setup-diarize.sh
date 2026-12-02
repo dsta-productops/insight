@@ -7,7 +7,8 @@
 #   data/models/diarize/embedding.onnx                                (3D-Speaker ERes2Net, English, ~27 MB)
 #
 # Fully offline at runtime; this script is the only step that touches the network.
-# Idempotent: skips what is already present. Windows: see WINDOWS_BUILD.md.
+# Idempotent: skips what is already present. prepare-bundle.sh runs this and ships
+# the result. Windows: scripts/prepare-bundle-windows.ps1 does the equivalent.
 set -euo pipefail
 
 SHERPA_VERSION="${SHERPA_VERSION:-v2.0.3}"

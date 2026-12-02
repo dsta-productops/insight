@@ -88,6 +88,16 @@ if (Test-Path $StandaloneData) {
   Remove-Item -Recurse -Force $StandaloneData
 }
 
+# Speaker labeling loads sherpa-onnx-node in a CHILD process (lib/transcribe/
+# embed.ts), so nothing imports it and only next.config.mjs's
+# outputFileTracingIncludes gets it into standalone. Fail loudly rather than ship
+# an app whose speaker labeling silently falls back to the weaker method.
+foreach ($pkg in @("sherpa-onnx-node", "sherpa-onnx-win-x64")) {
+  if (-not (Test-Path (Join-Path $Standalone "node_modules\$pkg"))) {
+    throw "$pkg is missing from the standalone server (needed for speaker labeling). Run 'npm ci' on Windows x64 so the win-x64 package installs."
+  }
+}
+
 # ---- 2/4  Read-only assets (models, coach corpus, seed glossary) -----------
 Write-Host "==> 2/4  Staging read-only assets"
 $Assets = Join-Path $Res "assets"
@@ -115,6 +125,50 @@ if (-not (Test-Path $LlamaCache)) {
   Get-File $LlamaModelUrl $LlamaCache
 }
 Copy-Item -Force (Join-Path $Root $LlamaCache) (Join-Path $AssetsModels "llama-3.1-8b-instruct.gguf")
+
+# Voice diarizer for speaker labeling: sherpa-onnx CLI + DLLs + the segmentation
+# and ERes2Net embedding models (~65 MB). Cached in data\models\diarize; the app
+# reads ASSETS_DIR\models\diarize (lib/transcribe/diarize.ts). The MT build
+# statically links the C runtime, so users need no Visual C++ redistributable.
+Write-Host "    staging the speaker-labeling diarizer (voice models)..."
+$SherpaVersion = "v2.0.3"
+$DiarizeCache  = Join-Path $Root "data\models\diarize"
+$DiarizeBin    = Join-Path $DiarizeCache "bin"
+$DiarizeExe    = Join-Path $DiarizeBin "sherpa-onnx-offline-speaker-diarization.exe"
+New-Item -ItemType Directory -Force -Path $DiarizeBin | Out-Null
+if (-not (Test-Path $DiarizeExe)) {
+  $dtmp = Join-Path $env:TEMP ("insight-diarize-" + [System.Guid]::NewGuid().ToString("N"))
+  New-Item -ItemType Directory -Force -Path $dtmp | Out-Null
+  $sherpaTar = Join-Path $dtmp "sherpa.tar.bz2"
+  Get-File "https://github.com/k2-fsa/sherpa-onnx/releases/download/$SherpaVersion/sherpa-onnx-$SherpaVersion-win-x64-shared-MT-Release.tar.bz2" $sherpaTar
+  tar -xjf $sherpaTar -C $dtmp          # bsdtar ships with Windows 10+ and the runners
+  if ($LASTEXITCODE -ne 0) { throw "could not extract the sherpa-onnx archive" }
+  $exe = Get-ChildItem -Recurse -Path $dtmp -Filter "sherpa-onnx-offline-speaker-diarization.exe" | Select-Object -First 1
+  if (-not $exe) { throw "sherpa-onnx archive layout changed: no sherpa-onnx-offline-speaker-diarization.exe." }
+  Copy-Item -Force $exe.FullName $DiarizeBin
+  # Windows loads DLLs from the exe's own directory, so flatten them in beside it.
+  Get-ChildItem -Recurse -Path $dtmp -Filter "*.dll" | ForEach-Object { Copy-Item -Force $_.FullName $DiarizeBin }
+  Remove-Item -Recurse -Force $dtmp -ErrorAction SilentlyContinue
+}
+$SegModel = Join-Path $DiarizeCache "segmentation.onnx"
+if (-not (Test-Path $SegModel)) {
+  $stmp = Join-Path $env:TEMP ("insight-seg-" + [System.Guid]::NewGuid().ToString("N"))
+  New-Item -ItemType Directory -Force -Path $stmp | Out-Null
+  Get-File "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-segmentation-models/sherpa-onnx-pyannote-segmentation-3-0.tar.bz2" (Join-Path $stmp "seg.tar.bz2")
+  tar -xjf (Join-Path $stmp "seg.tar.bz2") -C $stmp
+  Copy-Item -Force (Join-Path $stmp "sherpa-onnx-pyannote-segmentation-3-0\model.onnx") $SegModel
+  Remove-Item -Recurse -Force $stmp -ErrorAction SilentlyContinue
+}
+$EmbModel = Join-Path $DiarizeCache "embedding.onnx"
+if (-not (Test-Path $EmbModel)) {
+  Get-File "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_eres2net_sv_en_voxceleb_16k.onnx" $EmbModel
+}
+foreach ($f in @($DiarizeExe, $SegModel, $EmbModel)) {
+  if (-not (Test-Path $f)) { throw "diarize staging is missing $f" }
+}
+$DiarizeDst = Join-Path $AssetsModels "diarize"
+if (Test-Path $DiarizeDst) { Remove-Item -Recurse -Force $DiarizeDst }
+Copy-Item -Recurse -Force $DiarizeCache $DiarizeDst
 
 # ---- 3/4  Binaries ----------------------------------------------------------
 Write-Host "==> 3/4  Staging binaries into resources\bin"

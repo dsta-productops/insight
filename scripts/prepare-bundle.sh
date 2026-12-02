@@ -62,6 +62,18 @@ cp -R node_modules/next/dist/lib/. "$RES/standalone/node_modules/next/dist/lib/"
 # bundled twice (also in assets/). Mirrors the Windows bundler. (2026-11-05)
 rm -rf "$RES/standalone/data"
 
+# Speaker labeling loads sherpa-onnx-node in a CHILD process (lib/transcribe/
+# embed.ts), so nothing imports it and only next.config.mjs's
+# outputFileTracingIncludes gets it into standalone. Fail loudly here rather than
+# ship an app whose speaker labeling silently falls back to the weaker method.
+for pkg in sherpa-onnx-node sherpa-onnx-darwin-arm64; do
+  if [ ! -d "$RES/standalone/node_modules/$pkg" ]; then
+    echo "!! $pkg missing from the standalone server (needed for speaker labeling)." >&2
+    echo "!! Run 'npm ci' on an Apple Silicon Mac so the darwin-arm64 package installs." >&2
+    exit 1
+  fi
+done
+
 echo "==> 2/4  Staging read-only assets (models, coach corpus, seed glossary)"
 rm -rf "$RES/assets"
 mkdir -p "$RES/assets/models"
@@ -82,6 +94,18 @@ else
   dl "$LLAMA_GGUF_URL" "$LLAMA_DST"
   cp "$LLAMA_DST" "data/models/llama-3.1-8b-instruct.gguf"   # cache for re-runs
 fi
+
+# Voice diarizer for speaker labeling: sherpa-onnx CLI + its dylibs + the
+# segmentation and ERes2Net embedding models (~65 MB). setup-diarize.sh is
+# idempotent and caches in data/models/diarize; lib/transcribe/diarize.ts reads
+# it from ASSETS_DIR/models/diarize.
+echo "    staging the speaker-labeling diarizer (voice models)…"
+bash "$ROOT/scripts/setup-diarize.sh"
+rm -rf "$RES/assets/models/diarize"
+cp -R data/models/diarize "$RES/assets/models/diarize"
+for f in bin/sherpa-onnx-offline-speaker-diarization segmentation.onnx embedding.onnx; do
+  [ -e "$RES/assets/models/diarize/$f" ] || { echo "!! diarize staging is missing $f" >&2; exit 1; }
+done
 
 echo "==> 3/4  Staging binaries into resources/bin"
 mkdir -p "$RES/bin"

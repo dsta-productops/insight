@@ -19,7 +19,9 @@ Alvin tested a stitched 3-speaker file and the labels were "wrong by and large".
 
 **Cost:** about 1 min of embeddings per hour of audio plus the CLI pass (~6-8x real time); clustering 1500 chunks ~2.6 s.
 
-**Still open:** (1) packaging: `prepare-bundle*.sh`/`lib.rs`/CI do not ship the diarizer, its models, or `sherpa-onnx-node` yet. `next.config.mjs` now force-includes the addon in the standalone trace (verified: `.next/standalone/node_modules/sherpa-onnx-darwin-arm64`, 34 MB); the Tauri launcher should set `SHERPA_NODE_ROOT` to the standalone dir. Windows/Linux platform packages are untested. (2) UI not clicked through in a browser. (3) `package-lock.json` churn from the npm install (libc fields dropped).
+**Packaging (done 2026-12-02, macOS verified, Windows NOT verified):** `prepare-bundle.sh` runs `setup-diarize.sh` and copies `data/models/diarize` to `assets/models/diarize`, and fails if `sherpa-onnx-node` / `sherpa-onnx-darwin-arm64` are missing from the standalone server (the addon is only loaded by a child process, so only `next.config.mjs`'s `outputFileTracingIncludes` carries it). `lib.rs` sets `SHERPA_NODE_ROOT` to the standalone dir. `prepare-bundle-windows.ps1` stages the `win-x64-shared-MT-Release` CLI + DLLs + models and has the same addon check; the Windows steps are untested (no `pwsh`/Windows machine here). Mac check done: a copy of the standalone build run under the exact bundled Node (v22.14.0) with the launcher's env labeled the 3-speaker session at 88.9% with no fallback. NOT done: a full `tauri build`, code-signing/notarisation of the new dylibs and `.node`, Intel Mac (bundle is arm64 only), Linux.
+
+**Still open:** (1) Windows first-build check (see WINDOWS_BUILD.md, "Speaker labeling"). (2) UI not clicked through in a browser. (3) `package-lock.json` churn from the npm install (libc fields dropped).
 
 ## 2026-11-27 — multi-speaker labeling via voice diarization (dev-verified on macOS; NOT yet packaged)
 

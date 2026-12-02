@@ -16,8 +16,8 @@ installer past ~2 GB). A 7-Zip SFX has no such limit. See "Why a 7-Zip SFX" belo
 | Piece | File | What it does |
 |---|---|---|
 | Cross-platform audio | `lib/transcribe/providers.ts` | `afconvert` on macOS → bundled **ffmpeg** on Windows/Linux |
-| Cross-platform launcher | `src-tauri/src/lib.rs` | `.exe` binary names on Windows, passes `FFMPEG_BIN`, hides console windows |
-| Resource bundler | `scripts/prepare-bundle-windows.ps1` | Stages the Next server, models (whole), and binaries into `src-tauri/resources/` |
+| Cross-platform launcher | `src-tauri/src/lib.rs` | `.exe` binary names on Windows, passes `FFMPEG_BIN` and `SHERPA_NODE_ROOT`, hides console windows |
+| Resource bundler | `scripts/prepare-bundle-windows.ps1` | Stages the Next server, models (whole), binaries, and the speaker-labeling diarizer into `src-tauri/resources/` |
 | SFX packager | `scripts/package-sfx-windows.ps1` | Builds the app unbundled, assembles a portable folder, wraps it in a 7-Zip self-extractor |
 | CI build | `.github/workflows/windows-build.yml` | Runs both scripts on `windows-latest`, uploads the `.exe` |
 
@@ -102,3 +102,25 @@ suggestions/summaries/audio before the first push.
   NVIDIA GPU and cannot measure it.
 - **Code signing** is not set up; the unsigned `.exe` triggers SmartScreen.
   Separate follow-up.
+
+## Speaker labeling (voice diarizer)
+
+`prepare-bundle-windows.ps1` also stages the offline speaker-labeling tool:
+
+- **CLI + models** into `assets\models\diarize\`: the sherpa-onnx
+  `sherpa-onnx-offline-speaker-diarization.exe` with its DLLs beside it, plus
+  `segmentation.onnx` and `embedding.onnx` (~65 MB). The `MT` Windows build is used
+  because it statically links the C runtime, so users need no Visual C++
+  redistributable. Cached in `data\models\diarize` between runs.
+- **Voice-embedding add-on:** `sherpa-onnx-node` and its `sherpa-onnx-win-x64`
+  native package must be in the standalone server (`next.config.mjs` force-includes
+  them; the script throws if they are missing, which means `npm ci` was not run on
+  Windows x64). The launcher sets `SHERPA_NODE_ROOT` to the standalone folder so
+  the labeling step can find it.
+
+**Not verified on Windows.** These steps were written against the sherpa-onnx
+v2.0.3 release layout and have only been exercised on macOS (see AI_HANDOFF.md).
+On the first Windows build, check that labeling a multi-speaker session finishes
+and that the server log has no `[diarize] chunked method unavailable` line; that
+line means the add-on failed to load and labeling used the weaker built-in
+clustering.

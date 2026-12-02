@@ -265,7 +265,10 @@ fn start_backends(app: &App) -> Result<(), Box<dyn std::error::Error>> {
     .env("LLAMACPP_URL", format!("http://127.0.0.1:{LLAMA_PORT}"))
     .env("TRANSCRIBE_PROVIDER", "local")
     .env("WHISPER_CPP_BIN", &whisper_bin)
-    .env("FFMPEG_BIN", &ffmpeg_bin);
+    .env("FFMPEG_BIN", &ffmpeg_bin)
+    // Speaker labeling spawns a child node process that loads sherpa-onnx-node
+    // from the standalone server's node_modules (lib/transcribe/embed.ts).
+    .env("SHERPA_NODE_ROOT", &standalone_dir);
   no_console_window(&mut node_cmd);
   let node = node_cmd.spawn()?;
 
