@@ -3,6 +3,7 @@ import type { SuggestionLogEntry } from "@/lib/suggest/log";
 import type { SummaryDoc } from "@/lib/summary";
 import { getMode } from "@/lib/modes/registry";
 import { stripListMarker } from "@/lib/utils";
+import { speakerName } from "@/lib/transcribe/speakers";
 
 /**
  * Session export shapes. Both the JSON and the Markdown are built here and kept
@@ -79,11 +80,6 @@ export function buildSessionExport(
   };
 }
 
-const SPEAKER_LABEL: Record<string, string> = {
-  researcher: "Researcher",
-  participant: "Participant",
-};
-
 export function toMarkdown(data: SessionExport): string {
   const { session, transcript, summary, coachActivity } = data;
   const lines: string[] = [];
@@ -110,7 +106,7 @@ export function toMarkdown(data: SessionExport): string {
     for (const seg of transcript.segments) {
       const stamp = mmss(seg.start);
       if (seg.speaker && seg.speaker !== lastSpeaker) {
-        lines.push("", `**${SPEAKER_LABEL[seg.speaker] ?? seg.speaker}**`);
+        lines.push("", `**${speakerName(transcript, seg.speaker)}**`);
         lastSpeaker = seg.speaker;
       }
       lines.push(`\`${stamp}\` ${seg.text}`);

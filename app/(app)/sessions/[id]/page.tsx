@@ -8,6 +8,9 @@ import { stripListMarker } from "@/lib/utils";
 import { GlossaryText, useGlossary } from "@/components/glossary-text";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { RecapCompare, type RecapVersionLike } from "@/components/recap-compare";
+import { LabelSpeakersDialog, SpeakerPanel, TurnSpeakerSelect } from "@/components/speaker-tools";
+import { speakerName, speakerRole } from "@/lib/transcribe/speakers";
+import type { TranscriptDoc, TranscriptSegment } from "@/lib/transcribe/types";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -19,8 +22,6 @@ import { Spinner } from "@/components/ui/spinner";
 import { Text } from "@/components/ui/text";
 import { Textarea } from "@/components/ui/textarea";
 
-type Speaker = "researcher" | "participant";
-
 interface SessionMeta {
   id: string;
   title: string;
@@ -30,21 +31,6 @@ interface SessionMeta {
   provider: string;
   durationSec?: number;
   error?: string;
-}
-
-interface TranscriptSegment {
-  start: number;
-  end: number;
-  text: string;
-  speaker?: Speaker;
-}
-
-interface TranscriptDoc {
-  sessionId: string;
-  createdAt: string;
-  provider: string;
-  segments: TranscriptSegment[];
-  labeledAt?: string;
 }
 
 interface Suggestion {
@@ -83,11 +69,6 @@ const TYPE_BADGE: Record<Suggestion["type"], "info" | "success" | "outline"> = {
   context: "outline",
 };
 
-const SPEAKER_LABEL: Record<Speaker, string> = {
-  researcher: "Researcher",
-  participant: "Participant",
-};
-
 function ts(sec: number): string {
   const m = Math.floor(sec / 60);
   const s = Math.floor(sec % 60);
@@ -96,7 +77,7 @@ function ts(sec: number): string {
 
 /** A transcript segment or a coach suggestion, placed on the session timeline. */
 type TimelineRow =
-  | { kind: "segment"; time: number; seg: TranscriptSegment; key: string }
+  | { kind: "segment"; time: number; seg: TranscriptSegment; idx: number; key: string }
   | { kind: "suggestion"; time: number; s: Suggestion; key: string };
 
 export default function SessionDetailPage({
@@ -120,6 +101,9 @@ export default function SessionDetailPage({
   const [labeling, setLabeling] = useState(false);
   const [labelProgress, setLabelProgress] = useState<number | null>(null);
   const [labelError, setLabelError] = useState<string | null>(null);
+  const [labelNotice, setLabelNotice] = useState<string | null>(null);
+  const [labelDialogOpen, setLabelDialogOpen] = useState(false);
+  const [turnError, setTurnError] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
   const [editValue, setEditValue] = useState("");
   const [savingRename, setSavingRename] = useState(false);
@@ -175,12 +159,17 @@ export default function SessionDetailPage({
     );
   }, [load]);
 
-  async function onLabelSpeakers() {
+  async function onLabelSpeakers(numSpeakers?: number) {
     setLabeling(true);
     setLabelProgress(0);
     setLabelError(null);
+    setLabelNotice(null);
     try {
-      const r = await fetch(`/api/sessions/${id}/label`, { method: "POST" });
+      const r = await fetch(`/api/sessions/${id}/label`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(numSpeakers ? { numSpeakers } : {}),
+      });
       // Pre-stream failures (no/empty transcript) come back as JSON.
       if (!r.ok || !r.body) {
         const json = await r.json().catch(() => ({}));
@@ -200,13 +189,14 @@ export default function SessionDetailPage({
           const line = buffer.slice(0, nl).trim();
           buffer = buffer.slice(nl + 1);
           if (!line) continue;
-          let msg: { progress?: number; transcript?: TranscriptDoc; error?: string };
+          let msg: { progress?: number; notice?: string; transcript?: TranscriptDoc; error?: string };
           try {
             msg = JSON.parse(line);
           } catch {
             continue;
           }
           if (typeof msg.progress === "number") setLabelProgress(msg.progress);
+          else if (msg.notice) setLabelNotice(msg.notice);
           else if (msg.error) throw new Error(msg.error);
           else if (msg.transcript) {
             finalTranscript = msg.transcript;
@@ -429,6 +419,7 @@ export default function SessionDetailPage({
       kind: "segment",
       time: seg.start,
       seg,
+      idx: i,
       key: `seg-${i}`,
     }));
     suggestions.forEach((entry, ei) => {
@@ -451,7 +442,16 @@ export default function SessionDetailPage({
     [suggestions],
   );
 
-  let lastSpeaker: Speaker | undefined;
+  let lastSpeaker: string | undefined;
+
+  /** Transcript indices of the consecutive segments (one "turn") starting at `from` by the same speaker. */
+  function turnIndices(from: number): number[] {
+    const segs = transcript?.segments ?? [];
+    const sp = segs[from]?.speaker;
+    const out: number[] = [];
+    for (let i = from; i < segs.length && segs[i].speaker === sp; i++) out.push(i);
+    return out;
+  }
 
   return (
     <div className="space-y-6">
@@ -528,7 +528,7 @@ export default function SessionDetailPage({
                   <Button
                     variant="outline"
                     size="sm"
-                    onClick={onLabelSpeakers}
+                    onClick={() => setLabelDialogOpen(true)}
                     disabled={labeling}
                   >
                     {labeling ? (
@@ -614,6 +614,31 @@ export default function SessionDetailPage({
           <AlertDescription>{labelError}</AlertDescription>
         </Alert>
       )}
+
+      {labelNotice && (
+        <Alert variant="warning">
+          <AlertTitle>Voice labeling was not available</AlertTitle>
+          <AlertDescription>{labelNotice}</AlertDescription>
+        </Alert>
+      )}
+
+      {turnError && (
+        <Alert variant="danger">
+          <AlertTitle>Could not change speaker</AlertTitle>
+          <AlertDescription>{turnError}</AlertDescription>
+        </Alert>
+      )}
+
+      {transcript && hasLabels && (
+        <SpeakerPanel sessionId={id} transcript={transcript} onChange={setTranscript} />
+      )}
+
+      <LabelSpeakersDialog
+        open={labelDialogOpen}
+        onOpenChange={setLabelDialogOpen}
+        hasLabels={hasLabels}
+        onStart={onLabelSpeakers}
+      />
 
       {!session && !error && (
         <div className="flex justify-center py-12">
@@ -844,14 +869,18 @@ export default function SessionDetailPage({
                   )}
                   <div className="min-w-0 flex-1">
                     {showSpeaker && (
-                      <Text
-                        as="div"
-                        size="xs"
-                        weight="medium"
-                        className={row.seg.speaker === "researcher" ? "text-accent" : "text-fg"}
-                      >
-                        {SPEAKER_LABEL[row.seg.speaker!]}
-                      </Text>
+                      <TurnSpeakerSelect
+                        sessionId={id}
+                        transcript={transcript}
+                        speaker={row.seg.speaker!}
+                        indices={turnIndices(row.idx)}
+                        onChange={setTranscript}
+                        onError={setTurnError}
+                        className={
+                          "mb-0.5 h-7 w-auto gap-1 border-0 bg-transparent px-1 text-xs font-medium shadow-none " +
+                          (speakerRole(transcript, row.seg.speaker!) === "researcher" ? "text-accent" : "text-fg")
+                        }
+                      />
                     )}
                     <Text size="sm"><GlossaryText text={row.seg.text} terms={glossaryTerms} /></Text>
                   </div>

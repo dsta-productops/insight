@@ -87,6 +87,7 @@ export async function POST(
           session.mode,
           existing?.bullets ?? [],
           (pct) => send({ progress: pct }),
+          transcript.speakers,
         );
         if (sections.length === 0) {
           send({ error: "The model returned nothing usable for this transcript." });

@@ -1,5 +1,6 @@
 import Anthropic from "@anthropic-ai/sdk";
-import type { TranscriptSegment } from "@/lib/transcribe/types";
+import type { SpeakerInfo, TranscriptSegment } from "@/lib/transcribe/types";
+import { promptSpeakerPrefix } from "@/lib/transcribe/speakers";
 import { stripListMarker } from "@/lib/utils";
 
 /**
@@ -152,6 +153,7 @@ export async function updateSummary(
  */
 export async function summarizeTranscript(
   segments: TranscriptSegment[],
+  speakers?: SpeakerInfo[],
 ): Promise<string[]> {
   let bullets: string[] = [];
   for (let i = 0; i < segments.length; i += REGEN_WINDOW) {
@@ -159,12 +161,10 @@ export async function summarizeTranscript(
       .slice(i, i + REGEN_WINDOW)
       .map((s) => {
         const line = s.text.slice(0, MAX_LINE_CHARS);
-        // If the transcript was speaker-labeled, hand the model ground-truth
-        // roles; otherwise it infers them from the Q&A flow (live path never
-        // has labels). Either way the two roles stay straight.
-        return s.speaker
-          ? `${s.speaker === "researcher" ? "Researcher" : "Participant"}: ${line}`
-          : line;
+        // If the transcript was speaker-labeled, hand the model the (reviewer-
+        // corrected) speaker names; otherwise it infers roles from the Q&A flow
+        // (the live path never has labels).
+        return promptSpeakerPrefix({ speakers }, s.speaker) + line;
       })
       .join("\n");
     bullets = await updateSummary(bullets, window);

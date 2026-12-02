@@ -1,4 +1,5 @@
-import type { TranscriptSegment } from "@/lib/transcribe/types";
+import type { SpeakerInfo, TranscriptSegment } from "@/lib/transcribe/types";
+import { promptSpeakerPrefix } from "@/lib/transcribe/speakers";
 import type { ModeId } from "@/lib/modes/registry";
 import type { RecapSection } from "@/lib/summary";
 import { callJSON, activeLlmProvider } from "@/lib/llm/json";
@@ -229,6 +230,7 @@ export async function generateRecap(
   mode: ModeId | undefined,
   priorBullets: string[] = [],
   onProgress?: (pct: number) => void,
+  speakers?: SpeakerInfo[],
 ): Promise<RecapSection[]> {
   // Pre-slice the non-empty windows so we know the denominator for progress.
   // The MAP phase spans 0-90%, the single REDUCE pass covers the last 90-100%.
@@ -238,9 +240,7 @@ export async function generateRecap(
       .slice(i, i + MAP_WINDOW)
       .map((s) => {
         const line = s.text.slice(0, MAX_LINE_CHARS);
-        return s.speaker
-          ? `${s.speaker === "researcher" ? "Researcher" : "Participant"}: ${line}`
-          : line;
+        return promptSpeakerPrefix({ speakers }, s.speaker) + line;
       })
       .join("\n");
     if (window.trim()) windows.push(window);

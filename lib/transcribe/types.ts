@@ -4,7 +4,23 @@ export type TranscriptionProvider = "local" | "groq" | "openai";
 
 export type SessionStatus = "live" | "transcribing" | "done" | "error";
 
-export type Speaker = "researcher" | "participant";
+/**
+ * A speaker ID. Diarized sessions use stable per-session IDs ("spk_0",
+ * "spk_1", …) resolved to display names through `TranscriptDoc.speakers`.
+ * Sessions labeled by the older text-only two-speaker pass keep the literal
+ * IDs "researcher" / "participant" — still valid, resolved the same way.
+ */
+export type Speaker = string;
+
+export type SpeakerRole = "researcher" | "participant" | "other";
+
+/** One entry in a transcript's speaker table. */
+export interface SpeakerInfo {
+  id: Speaker;
+  /** Display name the reviewer gave this speaker; absent = default "Speaker N". */
+  name?: string;
+  role?: SpeakerRole;
+}
 
 export interface TranscriptSegment {
   /** seconds */
@@ -12,8 +28,14 @@ export interface TranscriptSegment {
   /** seconds */
   end: number;
   text: string;
-  /** Filled by the post-session speaker-labeling pass (Step 5). */
+  /** Filled by the post-session speaker-labeling pass. */
   speaker?: Speaker;
+  /**
+   * Set on the pieces produced when labeling splits one transcribed segment at a
+   * speaker change; pieces of the same original segment share the value, so a
+   * re-label can merge them back first (otherwise splits would accumulate).
+   */
+  splitId?: string;
 }
 
 export interface SessionMeta {
@@ -38,6 +60,10 @@ export interface TranscriptDoc {
   createdAt: string;
   provider: TranscriptionProvider;
   segments: TranscriptSegment[];
-  /** ISO timestamp of the last speaker-labeling pass, if any (Step 5). */
+  /** ISO timestamp of the last speaker-labeling pass, if any. */
   labeledAt?: string;
+  /** How the labels were produced: voice-based diarization, or the text-only two-speaker fallback. */
+  labelMethod?: "diarized" | "text";
+  /** Speaker table: names and roles for every speaker ID used in `segments`. */
+  speakers?: SpeakerInfo[];
 }

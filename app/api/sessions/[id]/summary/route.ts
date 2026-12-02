@@ -46,7 +46,7 @@ export async function POST(
       if (transcript.segments.length === 0) {
         return NextResponse.json({ error: "Transcript is empty." }, { status: 409 });
       }
-      bullets = await summarizeTranscript(transcript.segments);
+      bullets = await summarizeTranscript(transcript.segments, transcript.speakers);
     } else {
       const current = Array.isArray(body.bullets)
         ? body.bullets.filter((b): b is string => typeof b === "string")
