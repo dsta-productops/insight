@@ -8,6 +8,29 @@ Last updated: 2026-08-10. All five steps complete; product is production/offline
 
 ---
 
+## 2026-12-02 — speaker-labeling accuracy pass (chunked clustering; dev-verified on macOS; NOT yet packaged)
+
+Alvin tested a stitched 3-speaker file and the labels were "wrong by and large". Three real causes, all fixed:
+1. **Merge step swallowed turns.** A speaker change shorter than 20% of a Whisper segment was treated as a blip, so in 12-28 s segments nearly every real turn vanished. Now an absolute 1 s limit (`speakerRuns`).
+2. **Text under the wrong voice.** Whisper gives no word times and `-ml 1` word times drift by seconds, so proportional text splitting misplaced words. Now each stretch where the voice changes inside a segment is cut from the audio and re-transcribed on its own (`diarizeTranscript` -> `retext`); single-speaker segments keep their text.
+3. **Clustering quality.** Whole-turn fingerprints blur turns holding two voices. New default method `diarizeChunked`: CLI speech boundaries (threshold 0.1) -> <=2.5 s chunks -> voice embeddings in a CHILD PROCESS (`lib/transcribe/embed.ts`, `sherpa-onnx-node@2.0.3`, an inline script run with `process.execPath`) -> `lib/transcribe/cluster.ts` (average-linkage count estimate keeping clusters >=8% of chunks; spectral clustering). Falls back to CLI clustering on `EmbedUnavailableError`; `DIARIZE_METHOD=cli` forces it.
+
+**Evidence** (scripts + results in `~/Documents/Spectrum/insight-test-audio/eval/`, OUTSIDE the repo; see `results.jsonl`): 2 tuning files + 6 held-out stitched files from unused IMDA speakers (`build2.py`). Held-out time-weighted accuracy: CLI 71.8% -> chunked 81.5% (84.1% with the true count). The TS port matches the Python reference exactly (`ts_parity.mjs`). Tried and rejected: other embedding models (WeSpeaker ResNet34/152/293, CAM++, TitaNet small/large: none beat ERes2Net-en; the ResNet-293 was ~12x slower), segmentation min-duration settings (<=1.3 pts), eigengap speaker-count estimator (63.6% held-out, looked fine on the tuning files), silhouette count (invents speakers). Remaining error: voices that merge (e.g. `v2-3b` finds 2 of 3). Test audio is stitched clips on different mics, so a real shared-room interview will likely score lower. No real multi-person recording has been tested.
+
+**Cost:** about 1 min of embeddings per hour of audio plus the CLI pass (~6-8x real time); clustering 1500 chunks ~2.6 s.
+
+**Still open:** (1) packaging: `prepare-bundle*.sh`/`lib.rs`/CI do not ship the diarizer, its models, or `sherpa-onnx-node` yet. `next.config.mjs` now force-includes the addon in the standalone trace (verified: `.next/standalone/node_modules/sherpa-onnx-darwin-arm64`, 34 MB); the Tauri launcher should set `SHERPA_NODE_ROOT` to the standalone dir. Windows/Linux platform packages are untested. (2) UI not clicked through in a browser. (3) `package-lock.json` churn from the npm install (libc fields dropped).
+
+## 2026-11-27 — multi-speaker labeling via voice diarization (dev-verified on macOS; NOT yet packaged)
+
+**What:** "Support more than two speakers, with correct speaker labels." Replaced the text-only two-role guess with voice diarization (see CLAUDE.md for the architecture line). New: `lib/transcribe/{diarize,speakers}.ts`, `PATCH /api/sessions/[id]/speakers`, `components/speaker-tools.tsx` (label dialog with speaker count, speaker panel, per-turn speaker dropdown), `scripts/setup-diarize.sh`. `Speaker` is now a string ID; `TranscriptDoc` gained `speakers`, `labelMethod`; segments may carry `splitId` (pieces of one split segment — `unsplitSegments` merges them back so re-labeling is idempotent).
+
+**Evidence behind the settings (not magic numbers):** tuned on stitched real-speaker clips (IMDA National Speech Corpus close-mic audio, Singapore English, Hugging Face mirror `recursal/reprocessed_singapore_national_speech_corpus`, `Part 3/SameRooms-00.tar`, read by HTTP range). ERes2Net-English beat WeSpeaker/TitaNet/CAM++ (≈80 % frame accuracy vs 68 % for the original WeSpeaker ResNet34 baseline) with the count forced; threshold 0.9 recovered the true count on 9/10 clips (2–5 speakers), 0.5 (the tool default) over-split to 14–25 "speakers". ~6–8× real time on an M-series Mac. The test clips are synthetic (no overlap, levelled volume, different mic per speaker) — expect real group recordings to be harder. **A real multi-speaker recording has not been tested yet.**
+
+**Known limits:** short interjections ("yeah", "thank you") are often absorbed into the neighbouring turn (~half of <2 s turns correct in tests); the count is an estimate (hence the count input + merge/reassign UI); mid-segment splits place the text boundary by time (snapped to sentence ends), so they can be a few words off; roles are a heuristic (most question-asking speaker = researcher), not an LLM pass.
+
+**Not done:** (1) packaging — `scripts/prepare-bundle.sh`, `prepare-bundle-windows.ps1`, `src-tauri/src/lib.rs` (env vars) and the CI workflow do not yet stage the diarizer binary/models or set `DIARIZE_*`; the resolver already looks in `<assets>/models/diarize/{bin,segmentation.onnx,embedding.onnx}`, so packaging is placement + the Windows sherpa-onnx build. Until then the packaged app silently uses the text-only fallback (with a notice). (2) Live-session labeling stays post-session only. (3) UI was typechecked and the page served, but not clicked through in a browser.
+
 ## 2026-08-10 — recording consent script, live timer, microsite rebalance + system requirements, Windows build harness
 
 Big session spanning the live view, the marketing microsite, and Windows packaging. Everything below is shipped to the repo and (for the app UI) packaged into a fresh Mac DMG; the Windows `.exe` is prepared but NOT yet built (see below).
