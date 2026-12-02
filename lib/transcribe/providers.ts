@@ -200,7 +200,7 @@ const MODELS_DIR = path.join(ASSETS_DIR, "models");
  * expects. Platform-aware: `afconvert` ships with macOS (no extra dependency),
  * ffmpeg covers Windows/Linux.
  */
-async function toWhisperWav(inputPath: string, wavPath: string): Promise<void> {
+export async function toWhisperWav(inputPath: string, wavPath: string): Promise<void> {
   if (process.platform === "darwin") {
     await run("afconvert", ["-f", "WAVE", "-d", "LEI16@16000", "-c", "1", inputPath, wavPath]);
     return;

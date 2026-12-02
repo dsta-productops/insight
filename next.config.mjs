@@ -26,6 +26,14 @@ const nextConfig = {
     "*": ["data/**", "**/data/**"],
   },
 
+  // sherpa-onnx-node (voice embeddings for speaker labeling) is only ever loaded
+  // by a child process (lib/transcribe/embed.ts), never imported, so the file
+  // tracer can't see it. Include it, and its per-platform native packages
+  // (sherpa-onnx-darwin-arm64, -win-x64, ...), explicitly.
+  outputFileTracingIncludes: {
+    "/api/sessions/[id]/label": ["./node_modules/sherpa-onnx-node/**/*", "./node_modules/sherpa-onnx-*/**/*"],
+  },
+
   ...(microsite
     ? {
         // Serve the marketing page at "/" without changing the URL. beforeFiles
