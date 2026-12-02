@@ -127,8 +127,14 @@ fi
 # top level — no nested `bin/`). Match .tar.gz and copy that dir's contents.
 if [ ! -x "$RES/bin/llama-server" ]; then
   echo "    fetching latest llama.cpp macos-arm64 release…"
-  ASSET_URL="$(curl -s https://api.github.com/repos/ggml-org/llama.cpp/releases/latest \
-    | grep -o 'https://[^"]*bin-macos-arm64\.tar\.gz' | head -1)"
+  # /releases/latest points at a nightly-tag marker release that carries no
+  # binaries (the real builds are prereleases it excludes), so scan the recent
+  # releases for the newest one that has the macos-arm64 asset. Authenticated
+  # when GITHUB_TOKEN/GH_TOKEN is set (anonymous calls are rate-limited).
+  GH_TOKEN_USE="${GITHUB_TOKEN:-${GH_TOKEN:-}}"
+  ASSET_URL="$(curl -s ${GH_TOKEN_USE:+-H "Authorization: Bearer $GH_TOKEN_USE"} \
+    'https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=30' \
+    | grep -o 'https://[^"]*bin-macos-arm64\.tar\.gz' | head -1 || true)"
   if [ -z "$ASSET_URL" ]; then
     echo "!! Could not find a macos-arm64 llama.cpp release asset (looked for *bin-macos-arm64.tar.gz)." >&2
     echo "!! Their asset naming may have changed again; grab llama-server manually into $RES/bin/ (with its dylibs)." >&2
