@@ -3,6 +3,7 @@ import path from "path";
 import { DATA_DIR } from "@/lib/paths";
 import { removeSuggestionLog } from "@/lib/suggest/log";
 import { removeSummary } from "@/lib/summary/store";
+import { removeHistory } from "./history";
 import type { SessionMeta, TranscriptDoc } from "./types";
 
 const SESSIONS_PATH = path.join(DATA_DIR, "sessions.json");
@@ -66,6 +67,7 @@ export async function removeSessions(ids: string[]): Promise<number> {
     await fs.rm(transcriptPath(id), { force: true });
     await removeSuggestionLog(id);
     await removeSummary(id);
+    await removeHistory(id);
     for (const f of uploads) {
       if (f.startsWith(id)) await fs.rm(path.join(UPLOADS_DIR, f), { force: true });
     }

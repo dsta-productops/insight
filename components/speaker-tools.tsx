@@ -20,6 +20,7 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Text } from "@/components/ui/text";
 import { ConfirmDialog } from "@/components/confirm-dialog";
+import { patchTranscript, type UndoInfo } from "@/lib/transcribe/client";
 import { ensureSpeakers, speakerName } from "@/lib/transcribe/speakers";
 import type { SpeakerRole, TranscriptDoc } from "@/lib/transcribe/types";
 
@@ -55,11 +56,14 @@ export function LabelSpeakersDialog({
   open,
   onOpenChange,
   hasLabels,
+  hasEdits = false,
   onStart,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   hasLabels: boolean;
+  /** The reviewer has hand-edited lines; re-labeling would replace those edits. */
+  hasEdits?: boolean;
   onStart: (numSpeakers?: number) => void;
 }) {
   const [count, setCount] = useState("");
@@ -75,6 +79,14 @@ export function LabelSpeakersDialog({
             speakers. If you know how many people spoke, enter it — the result is more reliable.
           </DialogDescription>
         </DialogHeader>
+        {hasEdits && (
+          <Alert variant="warning">
+            <AlertDescription>
+              You have edited lines or speakers by hand. Re-labeling rebuilds the transcript lines and replaces those
+              edits. You can undo it afterwards.
+            </AlertDescription>
+          </Alert>
+        )}
         <div className="space-y-1.5">
           <label htmlFor="speaker-count" className="text-sm font-medium text-fg">
             Number of speakers
@@ -251,14 +263,16 @@ export function SpeakerPanel({
 }
 
 /**
- * The speaker name above a turn in the transcript, as a dropdown: pick another
- * speaker to move the WHOLE turn (all its consecutive segments), or create a new one.
+ * A speaker dropdown for one or more transcript lines: pick another speaker to
+ * move every line in `lineIds` (a whole turn, or a single line), or create a new
+ * one. Goes through the shared transcript-edit API, so it is undoable.
  */
 export function TurnSpeakerSelect({
   sessionId,
   transcript,
   speaker,
-  indices,
+  lineIds,
+  scope = "turn",
   onChange,
   onError,
   className,
@@ -266,8 +280,10 @@ export function TurnSpeakerSelect({
   sessionId: string;
   transcript: TranscriptDoc;
   speaker: string;
-  indices: number[];
-  onChange: (doc: TranscriptDoc) => void;
+  lineIds: string[];
+  /** Wording for assistive tech: moves the whole "turn" or just this "line". */
+  scope?: "turn" | "line";
+  onChange: (doc: TranscriptDoc, undo: UndoInfo | null) => void;
   onError: (msg: string | null) => void;
   className?: string;
 }) {
@@ -279,15 +295,11 @@ export function TurnSpeakerSelect({
     setBusy(true);
     onError(null);
     try {
-      let target = to;
-      let doc = transcript;
-      if (to === NEW_SPEAKER) {
-        const added = await patchSpeakers(sessionId, { op: "add" });
-        target = added.id!;
-        doc = added.transcript;
-      }
-      const moved = await patchSpeakers(sessionId, { op: "reassign", indices, to: target });
-      onChange(moved.transcript ?? doc);
+      const res = await patchTranscript(
+        sessionId,
+        to === NEW_SPEAKER ? { op: "assign", ids: lineIds, newSpeaker: true } : { op: "assign", ids: lineIds, to },
+      );
+      onChange(res.transcript, res.undo);
     } catch (e) {
       onError(e instanceof Error ? e.message : "Could not change speaker.");
     } finally {
@@ -298,7 +310,7 @@ export function TurnSpeakerSelect({
   return (
     <Select value={speaker} onValueChange={(v) => v && void pick(v)} disabled={busy}>
       <SelectTrigger
-        aria-label={`Speaker for this turn: ${speakerName(transcript, speaker)}. Change it.`}
+        aria-label={`Speaker for this ${scope}: ${speakerName(transcript, speaker)}. Change it.`}
         className={className}
       >
         <span className="truncate">{speakerName(transcript, speaker)}</span>

@@ -3,13 +3,16 @@
 import { use, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import NextLink from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, Check, Download, History, ListChecks, Maximize, Pencil, Sparkles, Trash2, Users, X } from "lucide-react";
+import { ArrowLeft, Check, Download, History, ListChecks, Maximize, Pencil, Replace, Sparkles, Trash2, Users, X } from "lucide-react";
 import { stripListMarker } from "@/lib/utils";
 import { GlossaryText, useGlossary } from "@/components/glossary-text";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { RecapCompare, type RecapVersionLike } from "@/components/recap-compare";
-import { LabelSpeakersDialog, SpeakerPanel, TurnSpeakerSelect } from "@/components/speaker-tools";
-import { speakerName, speakerRole } from "@/lib/transcribe/speakers";
+import { LabelSpeakersDialog, SpeakerPanel } from "@/components/speaker-tools";
+import { TranscriptLine } from "@/components/transcript-lines";
+import { FindReplaceDialog, SelectionBar, UndoButton } from "@/components/transcript-tools";
+import { fetchUndo, patchTranscript, type UndoInfo } from "@/lib/transcribe/client";
+import { hasHandEdits } from "@/lib/transcribe/edit";
 import type { TranscriptDoc, TranscriptSegment } from "@/lib/transcribe/types";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -104,6 +107,12 @@ export default function SessionDetailPage({
   const [labelNotice, setLabelNotice] = useState<string | null>(null);
   const [labelDialogOpen, setLabelDialogOpen] = useState(false);
   const [turnError, setTurnError] = useState<string | null>(null);
+  const [undo, setUndo] = useState<UndoInfo | null>(null);
+  const [undoing, setUndoing] = useState(false);
+  const [findOpen, setFindOpen] = useState(false);
+  // Selected transcript lines (by stable ID) for bulk speaker assignment.
+  const [selected, setSelected] = useState<string[]>([]);
+  const selectAnchor = useRef<string | null>(null);
   const [editing, setEditing] = useState(false);
   const [editValue, setEditValue] = useState("");
   const [savingRename, setSavingRename] = useState(false);
@@ -151,6 +160,7 @@ export default function SessionDetailPage({
     setSummary(json.summary ?? null);
     setHasAudio(!!json.hasAudio);
     setAudioExt(json.audioExt ?? null);
+    setUndo(json.undo ?? null);
   }, [id]);
 
   useEffect(() => {
@@ -158,6 +168,76 @@ export default function SessionDetailPage({
       setError(e instanceof Error ? e.message : "Failed to load session."),
     );
   }, [load]);
+
+  /** A line/speaker edit succeeded: show the new transcript and what Undo now reverses. */
+  const onTranscriptChange = useCallback((doc: TranscriptDoc, nextUndo: UndoInfo | null) => {
+    setTranscript(doc);
+    setUndo(nextUndo);
+  }, []);
+
+  /** The speaker table changed (rename / role / merge): refresh the transcript and Undo state. */
+  const onSpeakersChange = useCallback(
+    (doc: TranscriptDoc) => {
+      setTranscript(doc);
+      void fetchUndo(id).then(setUndo);
+    },
+    [id],
+  );
+
+  const doUndo = useCallback(async () => {
+    setUndoing(true);
+    setTurnError(null);
+    try {
+      const res = await patchTranscript(id, { op: "undo" });
+      setTranscript(res.transcript);
+      setUndo(res.undo);
+      setSelected([]);
+    } catch (e) {
+      setTurnError(e instanceof Error ? e.message : "Could not undo.");
+    } finally {
+      setUndoing(false);
+    }
+  }, [id]);
+
+  // Cmd/Ctrl+Z undoes the last change, except while typing in a field (the
+  // browser's own text undo should win there).
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      if (!(e.metaKey || e.ctrlKey) || e.shiftKey || e.key.toLowerCase() !== "z") return;
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
+      if (!undo || undoing) return;
+      e.preventDefault();
+      void doUndo();
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [undo, undoing, doUndo]);
+
+  // Drop selected lines that no longer exist (after an undo, merge or re-label).
+  useEffect(() => {
+    if (!transcript) return;
+    const ids = new Set(transcript.segments.map((x) => x.id));
+    setSelected((cur) => (cur.every((x) => ids.has(x)) ? cur : cur.filter((x) => ids.has(x))));
+  }, [transcript]);
+
+  /** Toggle a line in the selection; shift-click selects the range back to the last clicked line. */
+  function toggleSelect(lineId: string, range: boolean) {
+    const order = (transcript?.segments ?? []).map((s) => s.id ?? "");
+    setSelected((cur) => {
+      const anchor = selectAnchor.current;
+      if (range && anchor && anchor !== lineId) {
+        const a = order.indexOf(anchor);
+        const b = order.indexOf(lineId);
+        if (a >= 0 && b >= 0) {
+          const [lo, hi] = a < b ? [a, b] : [b, a];
+          return [...new Set([...cur, ...order.slice(lo, hi + 1)])];
+        }
+      }
+      selectAnchor.current = lineId;
+      return cur.includes(lineId) ? cur.filter((x) => x !== lineId) : [...cur, lineId];
+    });
+  }
 
   async function onLabelSpeakers(numSpeakers?: number) {
     setLabeling(true);
@@ -206,6 +286,8 @@ export default function SessionDetailPage({
       }
       if (!finalTranscript) throw new Error("Speaker labeling did not complete.");
       setTranscript(finalTranscript);
+      setSelected([]);
+      setUndo(await fetchUndo(id));
     } catch (e) {
       setLabelError(e instanceof Error ? e.message : "Speaker labeling failed.");
     } finally {
@@ -624,20 +706,28 @@ export default function SessionDetailPage({
 
       {turnError && (
         <Alert variant="danger">
-          <AlertTitle>Could not change speaker</AlertTitle>
+          <AlertTitle>Could not save the change</AlertTitle>
           <AlertDescription>{turnError}</AlertDescription>
         </Alert>
       )}
 
       {transcript && hasLabels && (
-        <SpeakerPanel sessionId={id} transcript={transcript} onChange={setTranscript} />
+        <SpeakerPanel sessionId={id} transcript={transcript} onChange={onSpeakersChange} />
       )}
 
       <LabelSpeakersDialog
         open={labelDialogOpen}
         onOpenChange={setLabelDialogOpen}
         hasLabels={hasLabels}
+        hasEdits={transcript ? hasHandEdits(transcript) : false}
         onStart={onLabelSpeakers}
+      />
+
+      <FindReplaceDialog
+        open={findOpen}
+        onOpenChange={setFindOpen}
+        sessionId={id}
+        onChange={onTranscriptChange}
       />
 
       {!session && !error && (
@@ -835,6 +925,13 @@ export default function SessionDetailPage({
             {!hasLabels && (
               <Text size="sm" variant="subtle">· speakers not labeled yet</Text>
             )}
+            <div className="ml-auto flex items-center gap-2">
+              <Button variant="outline" size="sm" onClick={() => setFindOpen(true)}>
+                <Replace className="h-4 w-4" aria-hidden="true" />
+                Find and replace
+              </Button>
+              <UndoButton undo={undo} busy={undoing} onUndo={() => void doUndo()} />
+            </div>
           </div>
 
           <div className="space-y-3">
@@ -849,45 +946,38 @@ export default function SessionDetailPage({
                   />
                 );
               }
-              const showSpeaker = row.seg.speaker && row.seg.speaker !== lastSpeaker;
+              const showSpeaker = !!row.seg.speaker && row.seg.speaker !== lastSpeaker;
               lastSpeaker = row.seg.speaker ?? lastSpeaker;
               return (
-                <div key={row.key} className="flex gap-4">
-                  {canSeek ? (
-                    <button
-                      type="button"
-                      onClick={() => seekTo(row.seg.start)}
-                      title="Jump to this point in the audio"
-                      className="w-12 shrink-0 pt-1 text-left font-mono text-xs text-fg-subtle transition-colors hover:text-accent hover:underline"
-                    >
-                      {ts(row.seg.start)}
-                    </button>
-                  ) : (
-                    <Text as="span" size="xs" variant="subtle" className="w-12 shrink-0 pt-1 font-mono">
-                      {ts(row.seg.start)}
-                    </Text>
-                  )}
-                  <div className="min-w-0 flex-1">
-                    {showSpeaker && (
-                      <TurnSpeakerSelect
-                        sessionId={id}
-                        transcript={transcript}
-                        speaker={row.seg.speaker!}
-                        indices={turnIndices(row.idx)}
-                        onChange={setTranscript}
-                        onError={setTurnError}
-                        className={
-                          "mb-0.5 h-7 w-auto gap-1 border-0 bg-transparent px-1 text-xs font-medium shadow-none " +
-                          (speakerRole(transcript, row.seg.speaker!) === "researcher" ? "text-accent" : "text-fg")
-                        }
-                      />
-                    )}
-                    <Text size="sm"><GlossaryText text={row.seg.text} terms={glossaryTerms} /></Text>
-                  </div>
-                </div>
+                <TranscriptLine
+                  key={row.key}
+                  sessionId={id}
+                  transcript={transcript}
+                  seg={row.seg}
+                  index={row.idx}
+                  showSpeaker={showSpeaker}
+                  turnIds={turnIndices(row.idx).map((i) => transcript.segments[i].id ?? "")}
+                  onSeek={canSeek ? seekTo : undefined}
+                  glossaryTerms={glossaryTerms}
+                  selected={selected.includes(row.seg.id ?? "")}
+                  anySelected={selected.length > 0}
+                  onToggleSelect={toggleSelect}
+                  onChange={onTranscriptChange}
+                  onError={setTurnError}
+                />
               );
             })}
           </div>
+          {selected.length > 0 && (
+            <SelectionBar
+              sessionId={id}
+              transcript={transcript}
+              ids={(transcript.segments.map((x) => x.id ?? "")).filter((x) => selected.includes(x))}
+              onChange={onTranscriptChange}
+              onError={setTurnError}
+              onClear={() => setSelected([])}
+            />
+          )}
         </>
       )}
 

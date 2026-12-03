@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { DiarizeUnavailableError, diarizeTranscript, unsplitSegments } from "@/lib/transcribe/diarize";
 import { labelSpeakers } from "@/lib/transcribe/label";
+import { clearEditState } from "@/lib/transcribe/edit";
+import { pushSnapshot } from "@/lib/transcribe/history";
 import { findAudioFile, readTranscript, saveTranscript } from "@/lib/transcribe/sessions";
 import { ensureSpeakers } from "@/lib/transcribe/speakers";
 
@@ -12,7 +14,8 @@ export const maxDuration = 300;
 /**
  * Run the post-session speaker-labeling pass over a finished transcript and
  * persist the labels. Idempotent: re-running relabels from scratch (speaker
- * names the reviewer typed are replaced, since speaker IDs are renumbered).
+ * names and hand edits are replaced, since speaker IDs are renumbered and lines
+ * rebuilt). The previous state is snapshotted, so the review page's Undo restores it.
  *
  * Body (all optional): { numSpeakers?: number, method?: "auto" | "text" }
  *  - "auto" (default): voice-based diarization of the session audio — any number
@@ -57,6 +60,15 @@ export async function POST(
       const send = (obj: unknown) =>
         controller.enqueue(encoder.encode(JSON.stringify(obj) + "\n"));
 
+      // Re-labeling rebuilds every line, so hand edits are replaced: snapshot the
+      // current state first (Undo restores it) and reset line IDs / edit flags.
+      const commit = async (updated: typeof transcript) => {
+        await pushSnapshot(transcript, "Re-label speakers");
+        const fresh = clearEditState(updated);
+        await saveTranscript(fresh);
+        send({ transcript: fresh });
+      };
+
       const labelByText = async (reason?: string) => {
         if (reason) send({ notice: `${reason} Used text-only labeling (two speakers) instead.` });
         const segments = await labelSpeakers(unsplitSegments(transcript.segments), (pct) =>
@@ -69,8 +81,7 @@ export async function POST(
           labelMethod: "text" as const,
           labeledAt: new Date().toISOString(),
         };
-        await saveTranscript(updated);
-        send({ transcript: updated });
+        await commit(updated);
       };
 
       try {
@@ -94,8 +105,7 @@ export async function POST(
                 labelMethod: "diarized" as const,
                 labeledAt: new Date().toISOString(),
               };
-              await saveTranscript(updated);
-              send({ transcript: updated });
+              await commit(updated);
             } catch (e) {
               if (e instanceof DiarizeUnavailableError) await labelByText(e.message);
               else throw e;

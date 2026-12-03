@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { pushSnapshot, undoInfo } from "@/lib/transcribe/history";
 import { readTranscript, saveTranscript } from "@/lib/transcribe/sessions";
 import {
   addSpeaker,
@@ -102,6 +103,14 @@ export async function PATCH(
       return NextResponse.json({ error: "Unknown op." }, { status: 400 });
   }
 
+  // Snapshot first so the shared Undo (see transcript/route.ts) can reverse this too.
+  const label: Record<string, string> = {
+    rename: "Edit speaker",
+    merge: "Merge speakers",
+    reassign: "Change speaker",
+    add: "Add speaker",
+  };
+  await pushSnapshot(transcript, label[body.op as string] ?? "Edit speakers");
   await saveTranscript(next);
-  return NextResponse.json({ transcript: next, id: newId });
+  return NextResponse.json({ transcript: next, id: newId, undo: await undoInfo(id) });
 }

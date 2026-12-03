@@ -8,6 +8,15 @@ Last updated: 2026-08-10. All five steps complete; product is production/offline
 
 ---
 
+## 2026-12-03 - transcript editing, phase 1 (API verified; UI NOT clicked through)
+
+Alvin asked for easier transcript editing and per-line speaker assignment. Built "phase 1" of a ranked list (full list in the chat that produced it): per-line speaker dropdown (hover-only on mid-turn lines; the turn header still moves the whole turn), in-place text edit, split / merge lines, multi-select + bulk "Assign to", find & replace with live preview, and one shared Undo. See the CLAUDE.md bullet "Transcript editing" for the file map. Decisions made without asking (reverse if wrong): re-labeling REPLACES hand edits after a warning in the dialog, and is itself undoable; text edits, speaker changes, speaker-table edits and re-labels share one undo stack (no redo).
+
+**Verified:** the pure edit logic (ids, edit, assign, new speaker, split, merge, round trips, literal find/replace, empty-line rejection) by a node script; every op, every error case, undo-all-restores-exactly, speaker rename snapshots, and edit -> re-label -> undo, over HTTP against a throwaway data copy; typecheck; the session page compiles and serves 200.
+**NOT verified:** any click-through of the UI (no browser tool was available): keyboard shortcuts in the editor (Enter / Shift+Enter / Backspace / Esc), shift-click range select, the hover-only controls, the sticky selection bar, focus handling after a split or merge, Cmd+Z, visual polish. Do that first.
+**Not built (phase 2+):** keyboard review mode with audio playback, "needs review" flags from clustering margins, speaker timeline strip, redo. Summary/recap do not warn that the transcript changed since they were generated.
+**Known rough edges:** a split time is proportional to the text position, so audio seek is slightly off after a split; PRIZM has no popover/toolbar, so the line controls are built from Select, Button, Checkbox, Dialog and Textarea (raise with the design-system owner if a compact Select variant is wanted).
+
 ## 2026-12-02 — speaker-labeling accuracy pass (chunked clustering; dev-verified on macOS; NOT yet packaged)
 
 Alvin tested a stitched 3-speaker file and the labels were "wrong by and large". Three real causes, all fixed:

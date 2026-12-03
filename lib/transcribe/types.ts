@@ -36,6 +36,15 @@ export interface TranscriptSegment {
    * re-label can merge them back first (otherwise splits would accumulate).
    */
   splitId?: string;
+  /**
+   * Stable line ID, so edits can address a line even after splits/merges shift
+   * positions. Assigned lazily (see `ensureSegmentIds`); absent on old files.
+   */
+  id?: string;
+  /** The reviewer changed this line's text by hand. */
+  edited?: boolean;
+  /** The reviewer picked this line's speaker by hand. */
+  speakerLocked?: boolean;
 }
 
 export interface SessionMeta {

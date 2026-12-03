@@ -3,6 +3,8 @@ import path from "path";
 import { findAudioFile, getSession, readTranscript } from "@/lib/transcribe/sessions";
 import { readSuggestionLog } from "@/lib/suggest/log";
 import { readSummary } from "@/lib/summary/store";
+import { ensureSegmentIds } from "@/lib/transcribe/edit";
+import { undoInfo } from "@/lib/transcribe/history";
 
 export const runtime = "nodejs";
 
@@ -15,12 +17,15 @@ export async function GET(
   if (!session) {
     return NextResponse.json({ error: "Session not found." }, { status: 404 });
   }
-  const [transcript, suggestions, summary, audioFile] = await Promise.all([
+  const [rawTranscript, suggestions, summary, audioFile, undo] = await Promise.all([
     readTranscript(id),
     readSuggestionLog(id),
     readSummary(id),
     findAudioFile(id),
+    undoInfo(id),
   ]);
+  // Lines carry stable IDs so the review page can address them for edits.
+  const transcript = rawTranscript ? ensureSegmentIds(rawTranscript) : null;
   const audioExt = audioFile ? path.extname(audioFile).toLowerCase() : null;
   return NextResponse.json({
     session,
@@ -29,5 +34,6 @@ export async function GET(
     summary,
     hasAudio: !!audioFile,
     audioExt,
+    undo,
   });
 }
