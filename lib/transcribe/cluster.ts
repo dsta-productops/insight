@@ -258,3 +258,43 @@ export function spectralCluster(V: Float32Array[], k: number): number[] {
   );
   return kmeans(X, k, 10, 0);
 }
+
+/**
+ * How clearly each chunk belongs to its assigned cluster: similarity to its own
+ * cluster's centroid minus similarity to the nearest OTHER centroid (can be
+ * negative when it sits closer to another speaker). With one cluster there is
+ * nothing to confuse it with, so the margin is 1.
+ *
+ * Calibrated on stitched test files (insight-test-audio/eval/calib.py): with the
+ * right speaker count the lowest ~15 % of margins held ~78 % of the wrong labels
+ * (AUC 0.91); with an estimated count ~45 % (AUC 0.70), because two voices merged
+ * into one cluster look perfectly coherent.
+ */
+export function clusterMargins(V: Float32Array[], labels: number[]): number[] {
+  const ks = [...new Set(labels)];
+  if (ks.length < 2) return V.map(() => 1);
+  const dim = V[0].length;
+  const centroids = new Map<number, Float64Array>();
+  for (const k of ks) {
+    const c = new Float64Array(dim);
+    labels.forEach((l, i) => {
+      if (l === k) for (let t = 0; t < dim; t++) c[t] += V[i][t];
+    });
+    let n = 0;
+    for (let t = 0; t < dim; t++) n += c[t] * c[t];
+    n = Math.sqrt(n) || 1;
+    for (let t = 0; t < dim; t++) c[t] /= n;
+    centroids.set(k, c);
+  }
+  return V.map((v, i) => {
+    let own = 0;
+    let other = -Infinity;
+    for (const [k, c] of centroids) {
+      let d = 0;
+      for (let t = 0; t < dim; t++) d += v[t] * c[t];
+      if (k === labels[i]) own = d;
+      else other = Math.max(other, d);
+    }
+    return own - other;
+  });
+}

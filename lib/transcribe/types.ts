@@ -45,6 +45,15 @@ export interface TranscriptSegment {
   edited?: boolean;
   /** The reviewer picked this line's speaker by hand. */
   speakerLocked?: boolean;
+  /**
+   * How clearly the voice matched the assigned speaker over the other speakers
+   * (cosine margin to the nearest other speaker; 0 = no better than another
+   * speaker, higher = clearer). Set by voice labeling; absent otherwise. Lines
+   * with a low margin are offered for review.
+   */
+  speakerMargin?: number;
+  /** The reviewer confirmed this line's speaker is right (dismisses the review flag). */
+  reviewed?: boolean;
 }
 
 export interface SessionMeta {

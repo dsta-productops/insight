@@ -3,10 +3,11 @@ import { promises as fs } from "fs";
 import os from "os";
 import path from "path";
 import { ASSETS_DIR } from "@/lib/paths";
-import { estimateSpeakerCount, spectralCluster } from "./cluster";
+import { clusterMargins, estimateSpeakerCount, spectralCluster } from "./cluster";
 import { embedChunks, EmbedUnavailableError } from "./embed";
 import { toWhisperWav, transcribe } from "./providers";
 import { buildWhisperPrompt } from "./prompt";
+import { stripLineState } from "./edit";
 import { proposeRoles } from "./speakers";
 import type { SpeakerInfo, TranscriptSegment } from "./types";
 
@@ -41,6 +42,8 @@ export interface Turn {
   end: number;
   /** Raw cluster number from the diarizer. */
   speaker: number;
+  /** Chunked method only: how clearly this stretch matched its speaker (see clusterMargins). */
+  margin?: number;
 }
 
 async function exists(p: string): Promise<boolean> {
@@ -372,6 +375,22 @@ export async function assignSpeakers(
   turns: Turn[],
   retext?: (start: number, end: number) => Promise<string>,
 ): Promise<{ segments: TranscriptSegment[]; speakers: SpeakerInfo[] }> {
+  /**
+   * Review margin for a piece: the weakest chunk overlapping it. A chunk that
+   * disagrees with the piece's speaker (a blip absorbed into the neighbour)
+   * counts as 0, so it is flagged rather than silently outvoted.
+   */
+  const hasMargins = turns.some((t) => t.margin !== undefined);
+  const marginFor = (start: number, end: number, speaker: number): number | undefined => {
+    if (!hasMargins) return undefined;
+    let m: number | undefined;
+    for (const t of turns) {
+      if (t.margin === undefined || Math.min(end, t.end) - Math.max(start, t.start) < 0.15) continue;
+      const v = t.speaker === speaker ? t.margin : 0;
+      m = m === undefined ? v : Math.min(m, v);
+    }
+    return m;
+  };
   const raw: TranscriptSegment[] = [];
   let lastRaw: number | undefined;
   let segNo = 0;
@@ -418,6 +437,8 @@ export async function assignSpeakers(
     if (runs.length > 1 && texts) {
       runs.forEach((r, i) => {
         const piece = { ...seg, start: r.start, end: r.end, text: texts[i], splitId: `s${segNo}` };
+        const mg = marginFor(r.start, r.end, r.speaker);
+        if (mg !== undefined) piece.speakerMargin = mg;
         rawSpeaker.set(piece, r.speaker);
         raw.push(piece);
         lastRaw = r.speaker;
@@ -426,6 +447,8 @@ export async function assignSpeakers(
       // Single run, or too few words to split: the longest run owns the segment.
       const owner = runs.reduce((a, b) => (b.end - b.start > a.end - a.start ? b : a));
       const piece = { ...seg };
+      const mg = marginFor(seg.start, seg.end, owner.speaker);
+      if (mg !== undefined) piece.speakerMargin = mg;
       rawSpeaker.set(piece, owner.speaker);
       raw.push(piece);
       lastRaw = owner.speaker;
@@ -483,13 +506,16 @@ export async function diarizeChunked(
       : estimateSpeakerCount(V);
   const labels = spectralCluster(V, Math.min(k, V.length));
 
-  // Adjacent same-speaker chunks (small gap) become one turn again.
-  const turns: Turn[] = [];
-  chunks.forEach(([start, end], i) => {
-    const last = turns[turns.length - 1];
-    if (last && last.speaker === labels[i] && start - last.end < 0.6) last.end = end;
-    else turns.push({ start, end, speaker: labels[i] });
-  });
+  // One turn per chunk, NOT merged: each keeps its own margin so a single doubtful
+  // chunk can be flagged without flagging a whole long turn. speakerRuns merges
+  // adjacent same-speaker stretches itself, so the labels are unchanged.
+  const margins = clusterMargins(V, labels);
+  const turns: Turn[] = chunks.map(([start, end], i) => ({
+    start,
+    end,
+    speaker: labels[i],
+    margin: margins[i],
+  }));
   return turns;
 }
 
@@ -578,7 +604,7 @@ export async function diarizeTranscript(
       return job;
     };
 
-    const assigned = await assignSpeakers(unsplitSegments(segments), turns, retext);
+    const assigned = await assignSpeakers(unsplitSegments(segments).map(stripLineState), turns, retext);
     return { ...assigned, speakers: proposeRoles(assigned.segments, assigned.speakers) };
   } finally {
     await fs.rm(tmpDir, { recursive: true, force: true });

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import {
   assignLines,
   assignLinesToNewSpeaker,
+  confirmLines,
   editLine,
   ensureSegmentIds,
   mergeWithPrevious,
@@ -18,6 +19,7 @@ export const runtime = "nodejs";
  * Reviewer edits to the transcript's lines. One edit per request:
  *  { op: "edit",    id, text }                         — change a line's text
  *  { op: "assign",  ids, to | newSpeaker: true, name? } — give lines to a speaker (existing, or a new one)
+ *  { op: "confirm", ids }                              — mark lines' speakers as checked (dismisses the review flag)
  *  { op: "split",   id, at, text? }                    — split a line at a character offset (text = unsaved edit, applied first)
  *  { op: "merge",   id, text? }                        — join a line onto the one before it
  *  { op: "replace", find, replace, matchCase?, wholeWord?, dryRun? } — find & replace everywhere
@@ -98,6 +100,15 @@ export async function PATCH(
         next = r.doc;
       }
       label = lineIds.length === 1 ? "Change speaker" : `Change speaker (${lineIds.length} lines)`;
+      break;
+    }
+    case "confirm": {
+      const lineIds = ids(body.ids);
+      if (!lineIds) return fail("Pick at least one line.");
+      const r = confirmLines(doc, lineIds);
+      if ("error" in r) return fail(r.error);
+      next = r.doc;
+      label = lineIds.length === 1 ? "Mark line as checked" : `Mark ${lineIds.length} lines as checked`;
       break;
     }
     case "split": {

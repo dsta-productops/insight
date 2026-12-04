@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { DiarizeUnavailableError, diarizeTranscript, unsplitSegments } from "@/lib/transcribe/diarize";
 import { labelSpeakers } from "@/lib/transcribe/label";
-import { clearEditState } from "@/lib/transcribe/edit";
+import { clearEditState, stripLineState } from "@/lib/transcribe/edit";
 import { pushSnapshot } from "@/lib/transcribe/history";
 import { findAudioFile, readTranscript, saveTranscript } from "@/lib/transcribe/sessions";
 import { ensureSpeakers } from "@/lib/transcribe/speakers";
@@ -71,7 +71,7 @@ export async function POST(
 
       const labelByText = async (reason?: string) => {
         if (reason) send({ notice: `${reason} Used text-only labeling (two speakers) instead.` });
-        const segments = await labelSpeakers(unsplitSegments(transcript.segments), (pct) =>
+        const segments = await labelSpeakers(unsplitSegments(transcript.segments).map(stripLineState), (pct) =>
           send({ progress: pct }),
         );
         const updated = {

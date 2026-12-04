@@ -88,7 +88,7 @@ export function SelectionBar({
     <div
       role="region"
       aria-label="Selected lines"
-      className="sticky bottom-4 z-20 mx-auto flex w-fit max-w-full flex-wrap items-center gap-3 rounded-lg border border-border bg-surface-elevated px-4 py-2 shadow-lg"
+      className="flex w-fit max-w-full flex-wrap items-center gap-3 rounded-lg border border-border bg-surface-elevated px-4 py-2 shadow-lg"
     >
       <Text size="sm" className="font-medium">
         {ids.length} {ids.length === 1 ? "line" : "lines"} selected

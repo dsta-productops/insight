@@ -3,16 +3,18 @@
 import { use, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import NextLink from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, Check, Download, History, ListChecks, Maximize, Pencil, Replace, Sparkles, Trash2, Users, X } from "lucide-react";
+import { ArrowLeft, Check, Download, History, ListChecks, Maximize, Pencil, Replace, ScanSearch, Sparkles, Trash2, Users, X } from "lucide-react";
 import { stripListMarker } from "@/lib/utils";
 import { GlossaryText, useGlossary } from "@/components/glossary-text";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { RecapCompare, type RecapVersionLike } from "@/components/recap-compare";
 import { LabelSpeakersDialog, SpeakerPanel } from "@/components/speaker-tools";
+import { ReviewBar, useReviewKeys } from "@/components/review-mode";
 import { TranscriptLine } from "@/components/transcript-lines";
 import { FindReplaceDialog, SelectionBar, UndoButton } from "@/components/transcript-tools";
 import { fetchUndo, patchTranscript, type UndoInfo } from "@/lib/transcribe/client";
-import { hasHandEdits } from "@/lib/transcribe/edit";
+import { hasHandEdits, reviewFlags } from "@/lib/transcribe/edit";
+import { ensureSpeakers, speakerName } from "@/lib/transcribe/speakers";
 import type { TranscriptDoc, TranscriptSegment } from "@/lib/transcribe/types";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -113,6 +115,15 @@ export default function SessionDetailPage({
   // Selected transcript lines (by stable ID) for bulk speaker assignment.
   const [selected, setSelected] = useState<string[]>([]);
   const selectAnchor = useRef<string | null>(null);
+  // Review mode: step through lines with the keyboard, jumping to the ones the
+  // voice match was unsure about.
+  const [reviewing, setReviewing] = useState(false);
+  const [cursor, setCursor] = useState<string | null>(null);
+  const [editNonce, setEditNonce] = useState(0);
+  const [reviewHint, setReviewHint] = useState<string | null>(null);
+  const reviewBusy = useRef(false);
+  // When a single line's audio is playing, the time to stop at.
+  const stopAt = useRef<number | null>(null);
   const [editing, setEditing] = useState(false);
   const [editValue, setEditValue] = useState("");
   const [savingRename, setSavingRename] = useState(false);
@@ -168,6 +179,86 @@ export default function SessionDetailPage({
       setError(e instanceof Error ? e.message : "Failed to load session."),
     );
   }, [load]);
+
+  const flagged = useMemo(() => (transcript ? reviewFlags(transcript) : []), [transcript]);
+  const lineOrder = useMemo(() => (transcript?.segments ?? []).map((x) => x.id ?? ""), [transcript]);
+  const hasConfidence = !!transcript?.segments.some((x) => x.speakerMargin !== undefined);
+
+  function startReview() {
+    setReviewHint(null);
+    setCursor(flagged[0] ?? lineOrder[0] ?? null);
+    setReviewing(true);
+    (document.activeElement as HTMLElement | null)?.blur?.();
+  }
+
+  // Keep the current line in view as the cursor moves.
+  useEffect(() => {
+    if (!reviewing || !cursor) return;
+    document.getElementById(`line-${cursor}`)?.scrollIntoView({ block: "center", behavior: "smooth" });
+  }, [cursor, reviewing]);
+
+  /** Play just this line's audio; pressing again while it plays pauses. */
+  const playLine = useCallback(
+    (lineId: string) => {
+      const a = audioRef.current;
+      const seg = transcript?.segments.find((x) => x.id === lineId);
+      if (!a || !seg) {
+        setReviewHint("This session has no playable audio.");
+        return;
+      }
+      if (!a.paused && stopAt.current !== null) {
+        a.pause();
+        return;
+      }
+      a.currentTime = Math.max(0, seg.start);
+      stopAt.current = seg.end;
+      void a.play().catch(() => {});
+    },
+    [transcript],
+  );
+
+  /** After handling a flagged line, move on to the next flagged one (if any). */
+  function advanceFrom(lineId: string) {
+    const next = flagged.find((f) => lineOrder.indexOf(f) > lineOrder.indexOf(lineId));
+    if (next) setCursor(next);
+    else setReviewHint("That was the last line to check.");
+  }
+
+  async function reviewAct(lineId: string, body: Record<string, unknown>) {
+    if (reviewBusy.current) return;
+    reviewBusy.current = true;
+    setTurnError(null);
+    setReviewHint(null);
+    const wasFlagged = flagged.includes(lineId);
+    try {
+      const res = await patchTranscript(id, body);
+      onTranscriptChange(res.transcript, res.undo);
+      if (wasFlagged) advanceFrom(lineId);
+    } catch (e) {
+      setTurnError(e instanceof Error ? e.message : "Could not save the change.");
+    } finally {
+      reviewBusy.current = false;
+    }
+  }
+
+  useReviewKeys({
+    enabled: reviewing,
+    order: lineOrder,
+    flagged,
+    cursor,
+    setCursor,
+    speakerIds: transcript ? ensureSpeakers(transcript).map((x) => x.id) : [],
+    onAssign: (lineId, speakerId) => void reviewAct(lineId, { op: "assign", ids: [lineId], to: speakerId }),
+    onConfirm: (lineId) => {
+      // "Speaker is right" only means something on a flagged line; elsewhere Enter just moves on.
+      if (flagged.includes(lineId)) void reviewAct(lineId, { op: "confirm", ids: [lineId] });
+      else setCursor(lineOrder[Math.min(lineOrder.indexOf(lineId) + 1, lineOrder.length - 1)]);
+    },
+    onPlay: playLine,
+    onEdit: () => setEditNonce((n) => n + 1),
+    onExit: () => setReviewing(false),
+    onHint: setReviewHint,
+  });
 
   /** A line/speaker edit succeeded: show the new transcript and what Undo now reverses. */
   const onTranscriptChange = useCallback((doc: TranscriptDoc, nextUndo: UndoInfo | null) => {
@@ -677,6 +768,16 @@ export default function SessionDetailPage({
             preload="metadata"
             src={`/api/sessions/${id}/audio`}
             className="w-full"
+            onTimeUpdate={() => {
+              const a = audioRef.current;
+              if (a && stopAt.current !== null && a.currentTime >= stopAt.current) {
+                a.pause();
+                stopAt.current = null;
+              }
+            }}
+            onPause={() => {
+              stopAt.current = null;
+            }}
           >
             Your browser does not support audio playback.
           </audio>
@@ -926,6 +1027,20 @@ export default function SessionDetailPage({
               <Text size="sm" variant="subtle">· speakers not labeled yet</Text>
             )}
             <div className="ml-auto flex items-center gap-2">
+              {flagged.length > 0 && (
+                <Badge variant="warning" title="Lines where the voice was not a clear match for the speaker">
+                  {flagged.length} to check
+                </Badge>
+              )}
+              <Button
+                variant={reviewing ? "solid" : "outline"}
+                size="sm"
+                onClick={() => (reviewing ? setReviewing(false) : startReview())}
+                aria-pressed={reviewing}
+              >
+                <ScanSearch className="h-4 w-4" aria-hidden="true" />
+                {reviewing ? "Exit review" : "Review"}
+              </Button>
               <Button variant="outline" size="sm" onClick={() => setFindOpen(true)}>
                 <Replace className="h-4 w-4" aria-hidden="true" />
                 Find and replace
@@ -962,21 +1077,43 @@ export default function SessionDetailPage({
                   selected={selected.includes(row.seg.id ?? "")}
                   anySelected={selected.length > 0}
                   onToggleSelect={toggleSelect}
+                  flagged={flagged.includes(row.seg.id ?? "")}
+                  current={reviewing && cursor === row.seg.id}
+                  onActivate={reviewing ? () => row.seg.id && setCursor(row.seg.id) : undefined}
+                  editSignal={editNonce}
                   onChange={onTranscriptChange}
                   onError={setTurnError}
                 />
               );
             })}
           </div>
-          {selected.length > 0 && (
-            <SelectionBar
-              sessionId={id}
-              transcript={transcript}
-              ids={(transcript.segments.map((x) => x.id ?? "")).filter((x) => selected.includes(x))}
-              onChange={onTranscriptChange}
-              onError={setTurnError}
-              onClear={() => setSelected([])}
-            />
+          {(reviewing || selected.length > 0) && (
+            <div className="sticky bottom-4 z-20 flex flex-col items-center gap-2">
+              {reviewing && (
+                <ReviewBar
+                  remaining={flagged.length}
+                  hasConfidence={hasConfidence}
+                  speakers={ensureSpeakers(transcript).map((sp) => ({ id: sp.id, name: speakerName(transcript, sp.id) }))}
+                  hint={reviewHint}
+                  canPlay={hasAudio && canPlayAudio}
+                  onNext={() => {
+                    const next = flagged.find((f) => !cursor || lineOrder.indexOf(f) > lineOrder.indexOf(cursor)) ?? flagged[0];
+                    if (next) setCursor(next);
+                  }}
+                  onExit={() => setReviewing(false)}
+                />
+              )}
+              {selected.length > 0 && (
+                <SelectionBar
+                  sessionId={id}
+                  transcript={transcript}
+                  ids={lineOrder.filter((x) => selected.includes(x))}
+                  onChange={onTranscriptChange}
+                  onError={setTurnError}
+                  onClear={() => setSelected([])}
+                />
+              )}
+            </div>
           )}
         </>
       )}

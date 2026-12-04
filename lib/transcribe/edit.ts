@@ -51,11 +51,44 @@ export function hasHandEdits(doc: TranscriptDoc): boolean {
   return doc.segments.some((s) => s.edited || s.speakerLocked);
 }
 
+/** Remove per-line state that belongs to a previous labeling (before re-labeling rebuilds the lines). */
+export function stripLineState(seg: TranscriptSegment): TranscriptSegment {
+  const { id: _i, edited: _e, speakerLocked: _l, reviewed: _r, speakerMargin: _m, ...rest } = seg;
+  void _i; void _e; void _l; void _r; void _m;
+  return rest;
+}
+
+/** Lines below this voice-match margin are offered for review (see clusterMargins for the calibration). */
+export const REVIEW_MARGIN = 0.3;
+/** Never flag more than this share of lines: if voices separate poorly everywhere, show only the weakest. */
+const REVIEW_MAX_SHARE = 0.25;
+
+/**
+ * IDs of lines whose speaker label is worth a second look, in transcript order:
+ * a low voice-match margin, not yet confirmed or assigned by hand. Capped to the
+ * weakest 25 % of lines so a poorly separated recording doesn't flag everything.
+ */
+export function reviewFlags(doc: TranscriptDoc): string[] {
+  const cand = doc.segments
+    .map((s, i) => ({ s, i }))
+    .filter(({ s }) => s.id && s.speakerMargin !== undefined && s.speakerMargin < REVIEW_MARGIN && !s.reviewed && !s.speakerLocked);
+  const cap = Math.max(1, Math.floor(doc.segments.length * REVIEW_MAX_SHARE));
+  const keep = cand.length > cap ? [...cand].sort((a, b) => a.s.speakerMargin! - b.s.speakerMargin!).slice(0, cap) : cand;
+  return keep.sort((a, b) => a.i - b.i).map(({ s }) => s.id!);
+}
+
+/** The reviewer confirms these lines' speakers are right. */
+export function confirmLines(doc: TranscriptDoc, ids: string[]): Edited {
+  const want = new Set(ids);
+  if (want.size === 0 || !doc.segments.some((s) => s.id && want.has(s.id))) return { error: "No matching lines." };
+  return { doc: { ...doc, segments: doc.segments.map((s) => (s.id && want.has(s.id) ? { ...s, reviewed: true } : s)) } };
+}
+
 /** Drop edit state and IDs — used after a re-label, which rebuilds the lines. */
 export function clearEditState(doc: TranscriptDoc): TranscriptDoc {
   const segments = doc.segments.map((s) => {
-    const { id: _id, edited: _e, speakerLocked: _l, ...rest } = s;
-    void _id; void _e; void _l;
+    const { id: _id, edited: _e, speakerLocked: _l, reviewed: _r, ...rest } = s;
+    void _id; void _e; void _l; void _r;
     return rest;
   });
   return ensureSegmentIds({ ...doc, segments });
@@ -139,6 +172,11 @@ export function mergeWithPrevious(doc: TranscriptDoc, id: string): Edited {
     end: Math.max(prev.end, cur.end),
     edited: true,
     speakerLocked: prev.speakerLocked || cur.speakerLocked || undefined,
+    reviewed: prev.reviewed && cur.reviewed ? true : undefined,
+    speakerMargin:
+      prev.speakerMargin === undefined || cur.speakerMargin === undefined
+        ? (prev.speakerMargin ?? cur.speakerMargin)
+        : Math.min(prev.speakerMargin, cur.speakerMargin),
   };
   const segments = doc.segments.slice();
   segments.splice(i - 1, 2, merged);

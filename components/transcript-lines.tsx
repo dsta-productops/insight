@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { ArrowUpToLine, Check, Pencil, Scissors, X } from "lucide-react";
 import { GlossaryText, type GlossaryTerm } from "@/components/glossary-text";
 import { TurnSpeakerSelect } from "@/components/speaker-tools";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Spinner } from "@/components/ui/spinner";
@@ -37,6 +38,10 @@ export function TranscriptLine({
   selected,
   anySelected,
   onToggleSelect,
+  flagged = false,
+  current = false,
+  onActivate,
+  editSignal = 0,
   onChange,
   onError,
 }: {
@@ -54,6 +59,13 @@ export function TranscriptLine({
   anySelected: boolean;
   /** Toggle this line in the selection; `range` = shift-click. */
   onToggleSelect: (id: string, range: boolean) => void;
+  /** Voice match was weak: offer this line's speaker for a second look. */
+  flagged?: boolean;
+  /** Review mode's cursor is on this line. */
+  current?: boolean;
+  onActivate?: () => void;
+  /** Bump to open the editor on this line (review mode's E key). */
+  editSignal?: number;
   onChange: (doc: TranscriptDoc, undo: UndoInfo | null) => void;
   onError: (msg: string | null) => void;
 }) {
@@ -75,6 +87,16 @@ export function TranscriptLine({
     setDraft(seg.text);
     setEditing(true);
   }
+
+  // Review mode's "E" key opens the editor on the current line.
+  const lastSignal = useRef(editSignal);
+  useEffect(() => {
+    if (editSignal !== lastSignal.current) {
+      lastSignal.current = editSignal;
+      if (current) startEdit();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editSignal]);
 
   async function run(body: Record<string, unknown>, closeOnSuccess = true) {
     setBusy(true);
@@ -119,9 +141,12 @@ export function TranscriptLine({
 
   return (
     <div
+      id={`line-${id}`}
+      onClick={onActivate}
       className={
         "group flex gap-3 rounded-md px-1 py-0.5 " +
-        (selected ? "bg-bg-muted" : "hover:bg-bg-subtle")
+        (flagged ? "border-l-2 border-warning " : "border-l-2 border-transparent ") +
+        (current ? "bg-bg-muted ring-1 ring-accent " : selected ? "bg-bg-muted " : "hover:bg-bg-subtle ")
       }
     >
       <Checkbox
@@ -165,6 +190,23 @@ export function TranscriptLine({
             onError={onError}
             className="mb-0.5 h-6 w-auto gap-1 border-0 bg-transparent px-1 text-xs font-medium text-fg-subtle opacity-0 shadow-none focus-visible:opacity-100 group-hover:opacity-100"
           />
+        )}
+        {flagged && !editing && (
+          <div className="mb-0.5 flex items-center gap-2">
+            <Badge variant="warning" title="The voice was not a clear match for this speaker">Check speaker</Badge>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={busy}
+              onClick={(e) => {
+                e.stopPropagation();
+                void run({ op: "confirm", ids: [id] }, false);
+              }}
+            >
+              <Check className="h-4 w-4" aria-hidden="true" />
+              Speaker is right
+            </Button>
+          </div>
         )}
         {editing ? (
           <div className="space-y-2">
