@@ -11,6 +11,7 @@ data/store.json
 data/uploads/
 data/models/
 data/transcripts/
+data/transcript-history/
 data/sessions.json
 data/suggestions/
 data/summaries/
