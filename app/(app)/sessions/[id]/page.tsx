@@ -11,7 +11,7 @@ import { RecapCompare, type RecapVersionLike } from "@/components/recap-compare"
 import { LabelSpeakersDialog, SpeakerPanel } from "@/components/speaker-tools";
 import { ReviewBar, useReviewKeys } from "@/components/review-mode";
 import { TranscriptLine } from "@/components/transcript-lines";
-import { FindReplaceDialog, SelectionBar, UndoButton } from "@/components/transcript-tools";
+import { BottomDock, FindReplaceDialog, SelectionBar, UndoButton } from "@/components/transcript-tools";
 import { fetchUndo, patchTranscript, type UndoInfo } from "@/lib/transcribe/client";
 import { hasHandEdits, reviewFlags } from "@/lib/transcribe/edit";
 import { ensureSpeakers, speakerName } from "@/lib/transcribe/speakers";
@@ -1049,7 +1049,7 @@ export default function SessionDetailPage({
             </div>
           </div>
 
-          <div className="space-y-3">
+          <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
             {timeline.map((row) => {
               if (row.kind === "suggestion") {
                 return (
@@ -1088,7 +1088,7 @@ export default function SessionDetailPage({
             })}
           </div>
           {(reviewing || selected.length > 0) && (
-            <div className="sticky bottom-4 z-20 flex flex-col items-center gap-2">
+            <BottomDock>
               {reviewing && (
                 <ReviewBar
                   remaining={flagged.length}
@@ -1113,7 +1113,7 @@ export default function SessionDetailPage({
                   onClear={() => setSelected([])}
                 />
               )}
-            </div>
+            </BottomDock>
           )}
         </>
       )}

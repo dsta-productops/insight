@@ -95,6 +95,17 @@ export function useReviewKeys(a: ReviewKeyActions) {
 }
 
 /** The panel shown during review: progress, the keys, and which number is which speaker. */
+function Key({ children }: { children: React.ReactNode }) {
+  return (
+    <kbd
+      className="rounded border border-border-strong font-mono text-xs text-fg-muted"
+      style={{ padding: "0 6px", marginLeft: 8 }}
+    >
+      {children}
+    </kbd>
+  );
+}
+
 export function ReviewBar({
   remaining,
   hasConfidence,
@@ -117,7 +128,9 @@ export function ReviewBar({
     <div
       role="region"
       aria-label="Review mode"
-      className="w-full max-w-3xl space-y-1.5 rounded-lg border border-border bg-surface-elevated px-4 py-3 shadow-lg"
+      // Spacing is inline so it never depends on the generated CSS being current.
+      style={{ display: "flex", flexDirection: "column", gap: 12, padding: "16px 20px" }}
+      className="w-full max-w-3xl rounded-lg border border-border bg-surface-elevated shadow-lg"
     >
       <div className="flex flex-wrap items-center gap-2">
         <ScanSearch className="h-4 w-4 text-accent" aria-hidden="true" />
@@ -131,21 +144,33 @@ export function ReviewBar({
         )}
         <div className="ml-auto flex items-center gap-1">
           <Button variant="outline" size="sm" onClick={onNext} disabled={remaining === 0}>
-            Next to check
+            Next to check<Key>N</Key>
           </Button>
           <Button variant="ghost" size="sm" onClick={onExit} aria-label="Exit review mode">
             <X className="h-4 w-4" aria-hidden="true" />
-            Exit
+            Exit<Key>Esc</Key>
           </Button>
         </div>
       </div>
-      <Text size="xs" variant="muted">
-        J/K move · N next to check · {canPlay ? "Space plays the line · " : ""}1-9 set speaker · Enter speaker is right · E edit · Esc exit
-      </Text>
-      <div className="flex flex-wrap gap-x-3 gap-y-0.5">
+      <div
+        className="flex flex-wrap items-center"
+        style={{ columnGap: 20, rowGap: 6 }}
+        title="All keys: J/K or arrows move · N / Shift+N next / previous to check · Space plays the line · 1-9 set speaker · Enter speaker is correct · E edit · Esc exit"
+      >
+        {canPlay && (
+          <Text as="span" size="xs" variant="muted">
+            Play this line<Key>Space</Key>
+          </Text>
+        )}
+        <Text as="span" size="xs" variant="muted">
+          Speaker is correct<Key>Enter</Key>
+        </Text>
+      </div>
+      <div className="flex flex-wrap items-center" style={{ columnGap: 16, rowGap: 6 }}>
+        <Text as="span" size="xs" variant="muted">Press to set speaker:</Text>
         {speakers.slice(0, 9).map((sp, i) => (
           <Text key={sp.id} as="span" size="xs">
-            <kbd className="mr-1 rounded border border-border-strong px-1 font-mono text-fg-muted">{i + 1}</kbd>
+            <kbd className="rounded border border-border-strong px-1 font-mono text-fg-muted" style={{ marginRight: 6 }}>{i + 1}</kbd>
             {sp.name}
           </Text>
         ))}

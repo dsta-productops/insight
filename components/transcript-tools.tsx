@@ -236,3 +236,34 @@ export function FindReplaceDialog({
     </Dialog>
   );
 }
+
+/**
+ * Pins its children to the bottom of the window (review bar, selection bar).
+ * Positioned with inline styles on purpose: the dev server's generated CSS can
+ * lag behind new Tailwind classes, and this bar must never fall back to
+ * sitting at the end of the page.
+ */
+export function BottomDock({ children }: { children: React.ReactNode }) {
+  return (
+    <>
+      <div style={{ height: 112 }} aria-hidden="true" />
+      <div
+        style={{
+          position: "fixed",
+          left: 0,
+          right: 0,
+          bottom: 16,
+          zIndex: 30,
+          display: "flex",
+          justifyContent: "center",
+          padding: "0 24px",
+          pointerEvents: "none",
+        }}
+      >
+        <div style={{ pointerEvents: "auto", display: "flex", flexDirection: "column", alignItems: "center", gap: 8, maxWidth: "100%" }}>
+          {children}
+        </div>
+      </div>
+    </>
+  );
+}

@@ -143,9 +143,10 @@ export function TranscriptLine({
     <div
       id={`line-${id}`}
       onClick={onActivate}
+      // Padding is inline so it never depends on the generated CSS being current.
+      style={{ padding: "8px 12px" }}
       className={
-        "group flex gap-3 rounded-md px-1 py-0.5 " +
-        (flagged ? "border-l-2 border-warning " : "border-l-2 border-transparent ") +
+        "group flex gap-3 rounded-lg " +
         (current ? "bg-bg-muted ring-1 ring-accent " : selected ? "bg-bg-muted " : "hover:bg-bg-subtle ")
       }
     >
@@ -167,12 +168,13 @@ export function TranscriptLine({
           type="button"
           onClick={() => onSeek(seg.start)}
           title="Jump to this point in the audio"
+          style={{ alignSelf: "flex-start" }}
           className="w-12 shrink-0 pt-1 text-left font-mono text-xs text-fg-subtle transition-colors hover:text-accent hover:underline"
         >
           {ts(seg.start)}
         </button>
       ) : (
-        <Text as="span" size="xs" variant="subtle" className="w-12 shrink-0 pt-1 font-mono">
+        <Text as="span" size="xs" variant="subtle" style={{ alignSelf: "flex-start" }} className="w-12 shrink-0 pt-1 font-mono">
           {ts(seg.start)}
         </Text>
       )}
@@ -204,7 +206,7 @@ export function TranscriptLine({
               }}
             >
               <Check className="h-4 w-4" aria-hidden="true" />
-              Speaker is right
+              Speaker is correct
             </Button>
           </div>
         )}
@@ -267,7 +269,7 @@ export function TranscriptLine({
             <Text size="sm" className="min-w-0 flex-1" onDoubleClick={startEdit}>
               <GlossaryText text={seg.text} terms={glossaryTerms} />
               {seg.edited && (
-                <Text as="span" size="xs" variant="subtle" className="ml-1.5" title="You edited this line">
+                <Text as="span" size="xs" variant="subtle" style={{ marginLeft: 12 }} title="You edited this line">
                   edited
                 </Text>
               )}
