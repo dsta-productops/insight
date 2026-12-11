@@ -3,7 +3,7 @@
  *
  * Why this exists: the sherpa-onnx diarizer clusters whole turns with a fixed
  * rule, which blurs turns that hold two voices and guesses the speaker count
- * badly. Embedding short chunks (≤ 2.5 s) and clustering them spectrally was
+ * badly. Embedding short chunks (≤ 1.5 s) and clustering them spectrally was
  * ~10 points more accurate on held-out multi-speaker test files — see
  * insight-test-audio/eval (exp_cluster2.py) and AI_HANDOFF.md.
  *

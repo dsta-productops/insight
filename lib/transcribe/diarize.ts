@@ -467,12 +467,12 @@ export async function assignSpeakers(
 }
 
 /** Chunk length / minimum length for the chunked method (tuned in insight-test-audio/eval). */
-const CHUNK_SEC = 2.5;
+const CHUNK_SEC = 1.5;
 const CHUNK_MIN_SEC = 0.6;
 
 /**
  * Chunked diarization: take the diarizer's speech boundaries (run over-segmented,
- * so its own clustering barely matters), cut them into ≤ 2.5 s chunks, embed each
+ * so its own clustering barely matters), cut them into ≤ 1.5 s chunks, embed each
  * chunk, and cluster the chunks spectrally. Held-out accuracy ≈ +10 points over
  * the plain diarizer, because a turn holding two voices no longer gets one
  * blurred fingerprint. Throws EmbedUnavailableError when the embedding step
