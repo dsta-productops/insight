@@ -6,7 +6,34 @@ import { promisify } from "util";
 import { ASSETS_DIR } from "@/lib/paths";
 import type { TranscriptSegment, TranscriptionProvider } from "./types";
 
-const run = promisify(execFile);
+const execRun = promisify(execFile);
+
+/** Last few meaningful stderr lines of a failed child process. */
+function tailOf(text: unknown): string {
+  return String(text ?? "").trim().split(/\r?\n/).filter(Boolean).slice(-4).join(" | ");
+}
+
+/**
+ * execFile, but a failure says WHICH program failed and why. Node's own message
+ * is just "Command failed: <cmdline>", which the UI shows as an unhelpful
+ * "command failed" with no reason.
+ */
+async function run(
+  bin: string,
+  args: string[],
+  opts: { maxBuffer?: number } = {},
+): Promise<void> {
+  try {
+    await execRun(bin, args, opts);
+  } catch (e) {
+    const err = e as NodeJS.ErrnoException & { stderr?: unknown; code?: unknown };
+    if (err.code === "ENOENT") throw e;
+    const name = path.basename(bin).replace(/\.exe$/i, "");
+    const code = typeof err.code === "number" ? `exit code ${err.code} (0x${(err.code >>> 0).toString(16)})` : String(err.code ?? "unknown error");
+    const why = tailOf(err.stderr) ? `${tailOf(err.stderr)}; ${code}` : code;
+    throw Object.assign(new Error(`${name} failed (${why})`), { code: err.code });
+  }
+}
 
 export function activeProvider(): TranscriptionProvider {
   const p = (process.env.TRANSCRIBE_PROVIDER ?? "local").toLowerCase();
@@ -269,7 +296,7 @@ async function transcribeLocal(
     // Temperature fallback stays on (whisper.cpp default) to break decoder loops;
     // the repetition-collapse guard above is the deterministic backstop.
     const args = [
-      "-m", model, "-f", wavPath, "-oj", "-of", outBase, "--no-prints",
+      "-m", model, "-f", wavPath, "-oj", "-of", outBase,
       "--suppress-nst",
     ];
     if (prompt) args.push("--prompt", prompt);
