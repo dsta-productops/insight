@@ -1,1 +1,37 @@
-[]
+[
+  {
+    "term": "Emitter",
+    "expansion": "Term",
+    "definition": "a radio source that the RF sensor detects. It is the RF tool's word for a contact."
+  },
+  {
+    "term": "EO/IR",
+    "expansion": "Term",
+    "definition": "the electro-optical and infrared cameras"
+  },
+  {
+    "term": "Ghost track",
+    "expansion": "Term",
+    "definition": "a track that stays on screen after its object has gone"
+  },
+  {
+    "term": "Radar",
+    "expansion": "Term",
+    "definition": "a detection system that uses radio waves to determine the distance, direction, and radial velocity of objects"
+  },
+  {
+    "term": "ROE",
+    "expansion": "Term",
+    "definition": "rules of engagement"
+  },
+  {
+    "term": "Soft response",
+    "expansion": "Term",
+    "definition": "a response that does not damage the drone, such as jamming"
+  },
+  {
+    "term": "Track",
+    "expansion": "Term",
+    "definition": "an object that the radar follows over time"
+  }
+]

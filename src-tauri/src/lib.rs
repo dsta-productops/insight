@@ -3,10 +3,24 @@ use std::sync::Mutex;
 
 use tauri::{App, Manager, RunEvent};
 
-/// Fixed local ports for the bundled backends. A desktop app is single-instance,
-/// so fixed ports are fine (revisit with a free-port scan if collisions bite).
-const NODE_PORT: u16 = 3000;
-const LLAMA_PORT: u16 = 8080;
+/// Fixed local ports for the bundled backends. Deliberately unusual (not 3000 /
+/// 8080, which dev servers and other tools grab) so a packaged app doesn't
+/// collide with them. Both sit below the OS's ephemeral range (49152+), so the
+/// system never hands them out to outgoing connections. Dev (`tauri dev`) still
+/// uses the `devUrl` (localhost:3000) and none of this.
+const NODE_PORT: u16 = 47821;
+const LLAMA_PORT: u16 = 47822;
+
+/// Per-launch secret. The Next server rejects every request that doesn't carry
+/// it (see middleware.ts), so another program on this machine, or a web page in
+/// a browser, can't talk to the app's API even though it listens on loopback.
+struct LaunchToken(String);
+
+fn new_launch_token() -> String {
+  let mut bytes = [0u8; 24];
+  getrandom::getrandom(&mut bytes).expect("OS random source unavailable");
+  bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
 
 /// Child processes we spawn (Next server, llama-server) so we can kill them when
 /// the app exits — otherwise they orphan and keep holding ports + the GPU.
@@ -101,7 +115,9 @@ fn save_download(
   use std::io::Read;
   use tauri_plugin_dialog::DialogExt;
 
-  let resp = ureq::get(url).call()?;
+  // The bundled server only answers requests carrying the launch token.
+  let token = app.state::<LaunchToken>().0.clone();
+  let resp = ureq::get(url).set("x-insight-token", &token).call()?;
   // Prefer the filename the server already computed (session slug / safe name).
   let filename = resp
     .header("Content-Disposition")
@@ -145,9 +161,20 @@ fn disposition_filename(value: &str) -> Option<String> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
   tauri::Builder::default()
+    // Must be the first plugin. A second launch exits immediately and instead
+    // brings the running window to the front, so two copies never fight over
+    // the ports, the GPU or the data folder.
+    .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+      if let Some(w) = app.get_webview_window("main") {
+        let _ = w.unminimize();
+        let _ = w.show();
+        let _ = w.set_focus();
+      }
+    }))
     .plugin(tauri_plugin_dialog::init())
     .setup(|app| {
       app.manage(Backends(Mutex::new(Vec::new())));
+      app.manage(LaunchToken(new_launch_token()));
 
       // Built hidden (build_main_window) so a packaged build never flashes a
       // connection error before its server is up.
@@ -237,6 +264,7 @@ fn start_backends(app: &App) -> Result<(), Box<dyn std::error::Error>> {
   let ffmpeg_bin = bin_dir.join(exe("ffmpeg"));
   let server_js = standalone_dir.join("server.js");
   let llama_model = assets_dir.join("models").join("llama-3.1-8b-instruct.gguf");
+  let token = app.state::<LaunchToken>().0.clone();
 
   // 1) Coach LLM: llama.cpp's OpenAI-compatible server.
   let mut llama_cmd = Command::new(&llama_bin);
@@ -259,6 +287,7 @@ fn start_backends(app: &App) -> Result<(), Box<dyn std::error::Error>> {
     .current_dir(&standalone_dir)
     .env("PORT", NODE_PORT.to_string())
     .env("HOSTNAME", "127.0.0.1")
+    .env("INSIGHT_TOKEN", &token)
     .env("INSIGHT_DATA_DIR", &data_dir)
     .env("INSIGHT_ASSETS_DIR", &assets_dir)
     .env("SUGGEST_PROVIDER", "llamacpp")
@@ -293,7 +322,10 @@ fn start_backends(app: &App) -> Result<(), Box<dyn std::error::Error>> {
     let show = handle.clone();
     let _ = handle.run_on_main_thread(move || {
       if let Some(w) = show.get_webview_window("main") {
-        if let Ok(url) = tauri::Url::parse(&format!("http://127.0.0.1:{NODE_PORT}/")) {
+        // The first request hands the server the token; it answers with a
+        // cookie and redirects to the clean URL (see middleware.ts).
+        let first = format!("http://127.0.0.1:{NODE_PORT}/?insight_token={token}");
+        if let Ok(url) = tauri::Url::parse(&first) {
           let _ = w.navigate(url);
         }
         let _ = w.show();

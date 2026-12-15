@@ -30,3 +30,4 @@ tsconfig.tsbuildinfo
 
 # Local build/debug logs from the bundle + tauri scripts.
 scratchpad_*.log
+insight-windows-installer.zip

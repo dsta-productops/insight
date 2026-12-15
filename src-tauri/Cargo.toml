@@ -24,6 +24,10 @@ log = "0.4"
 tauri = { version = "2.11.3", features = [] }
 tauri-plugin-log = "2"
 tauri-plugin-dialog = "2"
+# One running copy at a time; a second launch focuses the first window.
+tauri-plugin-single-instance = "2"
+# Random per-launch token that gates the bundled server (see middleware.ts).
+getrandom = "0.2"
 # Tiny blocking HTTP client for the loopback fetch behind the Save As handler.
 # http-only (no TLS) — it only ever talks to the bundled server on 127.0.0.1.
 ureq = { version = "2", default-features = false }
